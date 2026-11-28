@@ -115,6 +115,30 @@ Add a “Learning goals” tab that collects missed interview details and sugges
 
 The standalone [voice test](tools/voice-smoke/README.md) accepts typed input, displays the complete reply, and plays buffered Realtime audio. It is separate from the web interview and generated cases.
 
+### Run the voice test
+
+Requires Node.js 22+ and a browser with WebRTC support. Run from the repository root.
+
+1. Create `tools/voice-smoke/.env.local` if it does not exist (copy `.env.example`). Add your API key and save:
+
+   ```dotenv
+   OPENAI_API_KEY=your_key_here
+   ```
+
+2. Start the test server:
+
+   ```sh
+   node --env-file=tools/voice-smoke/.env.local tools/voice-smoke/server.mjs --live
+   ```
+
+3. Open [the voice test](http://127.0.0.1:3210). Optionally run **Check speaker — free beep**, then type a message and click **Send message**. Sending uses API credits; starting the server and the beep do not.
+4. To compare voices, select **Woman/Man — under 50/50 and over** before sending. Each profile produces one short sample. Replay or download it free; restart the server and refresh to test another profile.
+5. Stop the server with **Ctrl+C**. Restart and refresh after changing the key file.
+
+Usage and playback diagnostics are automatically saved to `tools/voice-smoke/logs/voice-test.log`. Interrupted calls may have missing usage. The key file and logs are git-ignored and remain local.
+
+### Offline checks
+
 ```sh
 python3 -m unittest discover -s tests
 node --test tools/voice-smoke/*.test.mjs
