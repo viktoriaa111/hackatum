@@ -1,5 +1,5 @@
 // Request and response types for the interview API.
-// Mirrors docs/api-contract.md (draft v0.5). Change both files together.
+// Mirrors docs/api-contract.md (draft v0.6). Change both files together.
 // The student types; the backend's text-to-speech reads each patient reply aloud,
 // and the chat reveals the reply's words in step with the audio (timing estimated in the browser).
 
@@ -22,6 +22,8 @@ export type PatientReply = {
 
 /** One clinical result the student asked for during the interview, such as spirometry. */
 export type TestResult = { test: string; label: string; text: string };
+/** An orderable clinical test, without its result. */
+export type TestOption = Pick<TestResult, 'test' | 'label'>;
 
 // POST /sessions — the backend picks a random case.
 export type CreateSessionRequest = { difficulty: Difficulty };
@@ -32,12 +34,17 @@ export type CreateSessionResponse = {
   patient: PatientInfo;
   opening: PatientReply;
   createdAt: string;
+  /** Tests that can be ordered for this session's patient. Optional for legacy backends. */
+  availableTests?: TestOption[];
   /** Demo backend only: 'llm' when an AI model writes the replies, 'random' when answers are picked at random. */
   replySource?: 'llm' | 'random';
 };
 
 // POST /sessions/{sessionId}/turns
-export type TurnRequest = { clientTurnId: string; text: string };
+export type TurnRequest = { clientTurnId: string } & (
+  | { text: string; testKey?: never }
+  | { testKey: string; text?: never }
+);
 export type TurnResponse = {
   turnId: string;
   clientTurnId: string;
@@ -67,6 +74,8 @@ export type Feedback = {
   summary: string;
   strengths: string[];
   improvements: string[];
+  /** Distinct, requested test results shown during the interview. */
+  testsReviewed?: TestResult[];
   /** True when the feedback model judged the working diagnosis to match the expected one (clinically equivalent names count). Missing in mock feedback. */
   diagnosisMatches?: boolean;
 };
@@ -97,7 +106,7 @@ export type ApiErrorBody = {
 
 export const limits = {
   turnTextMaxChars: 1000,
-  /** Caps the AI calls one interview can make. */
+  /** Applies to typed messages and exact test orders together. */
   maxTurnsPerSession: 40,
   workingDiagnosisMaxChars: 300,
   rationaleMaxChars: 2000,

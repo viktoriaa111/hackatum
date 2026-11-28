@@ -37,6 +37,7 @@ Copy `.env.example` to `.env.local` and set `OPENAI_API_KEY`. `.env.local` is ig
 
 - The patient generates a reply from case facts, the latest three exchanges, and the facts already disclosed. Easy gives fuller answers. Hard uses everyday language, may hesitate on broad questions, and gives the requested detail after a focused follow-up.
 - Unrelated questions get “This is not on topic.” Gaps in the case are treated as unknown. A deliberately repeated question is answered in context. Retries with the same turn ID reuse the original request.
+- In the chat, use **Order test** to choose an available current test for the patient. Its recorded result appears directly in the chat without a model call. Final feedback lists the results shown during the interview and uses them to evaluate the assessment.
 - Prior examinations are dated and separate from tests ordered in the interview. Ask for earlier results or compare the same test across visits when both dates are recorded. Each question selects a bounded set of historical facts locally before the existing model call. Results come directly from the dataset. The patient model receives test names and can request them by key. The grading answer and test values stay out of its prompt.
 - The generation command keeps earlier Synthea conditions, medication and allergy records, procedures, and selected results when available. New cohorts can also include symptoms from the separate Synthea export where an earlier age is documented. Missing history stays unknown. Older cohorts still work with their existing symptom facts. To add chart history, generate a fresh cohort or point `VIP_DATA_DIR` at a separate generated one.
 - The default model is `gpt-4.1-mini` unless you set `OPENAI_MODEL`. Allow at most one model call per question and one for completed-interview feedback, 300 output tokens for a patient turn, and no automatic retries. The interview limit is 40 questions.
@@ -54,7 +55,7 @@ The student types; the patient's reply is read aloud, and its words appear in th
 1. Copy `.env.example` to `.env.local` in this folder and add the OpenAI API key. The key stays on the server; `.env.local` is git-ignored.
 2. Restart `npm run dev`. The terminal prints `Patient voice on (gpt-4o-mini-tts).`
 
-The same key runs the AI patient and the voice, so each question costs two paid calls (one reply, one voice); replays are free. `VIP_VOICE=off` keeps the AI patient but turns the voice off. `OPENAI_TTS_MODEL` picks another voice model, and `OPENAI_BASE_URL` points at a compatible proxy or a local fake TTS server for free browser tests. 
+The same key runs the AI patient and voice. A spoken model reply can use one chat call and one voice call. Replays reuse the audio. `VIP_VOICE=off` keeps the AI patient and disables voice. `OPENAI_TTS_MODEL` picks another voice model. `OPENAI_BASE_URL` points the voice service at a compatible proxy or local mock.
 
 ### How it works
 

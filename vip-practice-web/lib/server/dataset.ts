@@ -3,7 +3,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import type { LocalCase } from '../api/local-backend.ts';
+import type { CaseTest, LocalCase } from '../api/local-backend.ts';
 
 type Answer = { id: string; answer: string };
 type HardAnswer = { answer: string; history_answer_id: string; follow_up_question: string };
@@ -44,8 +44,8 @@ type HistoryFile = {
     past_symptoms?: { age: number; symptoms: string[] }[];
   }[];
 };
-type Result = { label: string; status: string; unit?: string; value: unknown };
-type AssessmentFile = { cases: { id: string; diagnosis: { description: string }; clinical_results: Record<string, Result> }[] };
+type Result = { label: string; status: string; unit?: string; value?: unknown };
+type AssessmentFile = { cases: { id: string; diagnosis: { description: string }; clinical_results?: Record<string, Result | null> }[] };
 type HardFile = { cases: { id: string; hard_answers: Record<string, HardAnswer[]> }[] };
 
 /** One truthful answer from patients.json, with its Hard-mode reply from hard_context.json. */
@@ -57,9 +57,6 @@ export type BankAnswer = {
   /** A question that would recover the truthful answer (from hard_context.json). */
   followUpQuestion: string | null;
 };
-
-/** One clinical result from assessment.json, written as a readable sentence. */
-export type CaseTest = { key: string; label: string; text: string; abnormal: boolean };
 
 export type DatasetCase = LocalCase & {
   openingId: string;
@@ -185,12 +182,12 @@ export function loadDatasetCases(dir: string): DatasetCase[] {
         bank.push({ id: `symptom-${index + 1}`, category: 'past_symptoms', text, hardText: null, followUpQuestion: null });
       }
     }
-    const tests: CaseTest[] = Object.entries(assessment.clinical_results).map(([key, result]) => ({
-      key,
-      label: result.label,
-      text: resultText(key, result),
-      abnormal: result.status === 'abnormal',
-    }));
+    const tests: CaseTest[] = [];
+    for (const [key, result] of Object.entries(assessment.clinical_results ?? {})) {
+      if (result?.value == null || result.status === 'not_indicated' ||
+          (typeof result.value === 'string' && !result.value.trim())) continue;
+      tests.push({ key, label: result.label, text: resultText(key, result), abnormal: result.status === 'abnormal' });
+    }
 
     // The mock responder draws from the interview answer bank after the opening line.
     const easy = bank.filter(item => item.id !== opening.id && !/^(?:chart|symptom)-/.test(item.id)).map(item => item.text);

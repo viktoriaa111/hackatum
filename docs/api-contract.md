@@ -1,6 +1,6 @@
 # Interview API contract
 
-**Status: draft v0.5 for issue #3.** The frontend proposed this draft, and whoever builds the backend needs to agree to it. Until the real backend exists, the web app's own demo backend (`vip-practice-web/app/api/sessions/`) implements these routes: with an OpenAI key, an AI model writes the replies and feedback; without one, replies are random mock answers. The screens label both as demo data. Issue #6 adds the patient voice: every patient reply is read aloud with text-to-speech (see Patient replies). The TypeScript copy of these types lives in `vip-practice-web/lib/api/contract.ts`. Change both files together.
+**Status — draft v0.6 for issue #3.** The demo backend in `vip-practice-web/app/api/sessions/` implements these routes and uses a server-side OpenAI key for patient dialogue and feedback. The CLI has a separate offline mock. Issue #6 adds spoken patient replies. The TypeScript types are in `vip-practice-web/lib/api/contract.ts`. Update both files when changing the contract.
 
 ## How the interview works
 
@@ -13,7 +13,7 @@ The student types; the patient speaks.
 5. The browser requests the reply's audio. The backend reads exactly that text aloud with text-to-speech (TTS) and streams it, so playback starts as soon as the first audio arrives.
 6. The chat shows the words as they are spoken, with timing estimated in the browser (TTS gives no word timings). Whenever the audio is not playing normally, the whole text is shown at once.
 
-Students only type. Speaking to the patient with a microphone is a possible later extension.
+Students can also select **Order test** in the chat to retrieve a specific clinical result.
 
 ## Basics
 
@@ -66,14 +66,14 @@ In Hard mode, a vague question ("Tell me more") gets the vague Hard-mode version
 
 ## Clinical results
 
-The student can request an examination or test in a normal message, for example "Can we check your vital signs and do spirometry?". The patient acknowledges it, and the turn response lists the results in `results`, copied from the case record. Available tests: spirometry, temperature, heart rate, respiratory rate, oxygen saturation, lung exam, sweat chloride, chest CT and lung biopsy (pathology). A test that the case doesn't have returns one `results` entry with `test: "unavailable"`.
+The student can ask about tests in a normal message or select a specific current test with **Order test**. The picker uses the `availableTests` list for the session and contains IDs and labels for orderable recorded results. A structured order returns the selected result directly from the case record as a silent chat card. Earlier dated results can still be requested through a typed question. A typed request for a test that the case lacks can return a result entry with `test: "unavailable"`.
 
 ## Routes
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/sessions` | Start an interview with a random case at the chosen difficulty |
-| `POST` | `/sessions/{sessionId}/turns` | Send one typed question and get the patient's reply text and audio URL |
+| `POST` | `/sessions/{sessionId}/turns` | Send a typed question or order a specific clinical test |
 | `GET` | `/sessions/{sessionId}/audio/{replyId}` | Stream the spoken reply |
 | `POST` | `/sessions/{sessionId}/end` | End the interview |
 | `POST` | `/sessions/{sessionId}/assessment` | Submit the working diagnosis, rationale and next step, and get feedback |
@@ -96,9 +96,12 @@ Response `201`. `patient` holds only the information shown in the interview head
   "patient": { "displayName": "Anna", "age": 47, "sex": "female" },
   "opening": { "text": "Hi. My daughter said I should come in.", "audioUrl": "/api/sessions/ses_8f2c1a/audio/opening" },
   "createdAt": "2026-11-28T14:05:00Z",
+  "availableTests": [{ "test": "spirometry", "label": "Spirometry" }],
   "replySource": "llm"
 }
 ```
+
+`availableTests` is optional for older backends. An empty list means the session offers no tests through the picker.
 
 `replySource` is optional and only sent by the demo backend: `"llm"` when an AI model writes the replies, `"random"` when they are mock random answers. The screens use it to label the demo.
 
@@ -106,17 +109,23 @@ Errors: `invalid_request`, `service_unavailable`.
 
 ### `POST /sessions/{sessionId}/turns`
 
-The browser creates a new `clientTurnId` (a UUID) for each question. A retry of the same question reuses the same ID.
+The browser creates a `clientTurnId` (a UUID) for each question or order. A retry of the same turn reuses the same ID. Send exactly one of `text` and `testKey`.
 
 Request:
 
 ```json
-{ "clientTurnId": "0b6f2e7a-3c1d-4e59-9a0f-1d2c3b4a5e6f", "text": "When did the cough start?" }
+{ "clientTurnId": "0b6f2e7a-3c1d-4e59-9a0f-1d2c3b4a5e6f", "text": "Can we do spirometry and check my temperature?" }
 ```
 
-`text` is 1–1,000 characters after trimming. An interview allows at most 40 questions.
+`text` is 1–1,000 characters after trimming. A specific order uses a key from the current session's `availableTests`.
 
-Response `200`. `results` is empty unless the message requested tests:
+```json
+{ "clientTurnId": "0b6f2e7a-3c1d-4e59-9a0f-1d2c3b4a5e70", "testKey": "spirometry" }
+```
+
+Questions and orders share the 40-turn limit. An unknown or unavailable `testKey` returns `invalid_request`. A successful order returns one `results` entry and `{ "text": "", "audioUrl": null }` for `patient`. The backend records the order and result in the same transcript used for the assessment.
+
+This typed request can return both recorded results:
 
 ```json
 {
@@ -174,12 +183,15 @@ Response `201`. The feedback fields below were agreed on 2026-11-28. The backend
     "summary": "You explored triggers and symptom variability well. You did not ask about family history.",
     "strengths": ["Asked about triggers such as cold air and exercise"],
     "improvements": ["Ask about a family history of asthma or allergies"],
+    "testsReviewed": [{ "test": "spirometry", "label": "Spirometry", "text": "FEV₁ rose by 15% (0.32 L) after bronchodilator." }],
     "diagnosisMatches": true
   }
 }
 ```
 
 `diagnosisMatches` is `true` when the feedback model judges the working diagnosis to be the expected one or a clinically equivalent name. The feedback box is then shown in teal. It is missing in mock feedback and when no questions were asked.
+
+`testsReviewed` lists the distinct recorded results shown during the interview, whether requested in chat or ordered through the picker. The feedback model uses those same results when evaluating the assessment. Older backends can omit this field.
 
 Errors: `invalid_request`, `session_not_found`, `session_not_ended`, `assessment_already_submitted`, `service_unavailable`. If writing the feedback fails (`service_unavailable`), the session stays `ended`, so the student can submit the same assessment again. A second submission while the feedback is still being written gets the same result.
 

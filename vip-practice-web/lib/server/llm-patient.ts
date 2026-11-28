@@ -1,9 +1,9 @@
 // One structured model call writes each new reply using the patient's facts and conversation.
 // The server alone controls which investigation results the student sees and when feedback runs.
 
-import type { AssessmentRequest, Difficulty, Feedback } from '../api/contract.ts';
-import type { Reply, ResponderFactory, TranscriptEntry } from '../api/local-backend.ts';
-import { mentionsTargetDiagnosis, type CaseTest, type DatasetCase } from './dataset.ts';
+import type { AssessmentRequest, Difficulty, Feedback, TestResult } from '../api/contract.ts';
+import { toTestResult, type CaseTest, type Reply, type ResponderFactory, type TranscriptEntry } from '../api/local-backend.ts';
+import { mentionsTargetDiagnosis, type DatasetCase } from './dataset.ts';
 import type { ChatClient } from './openai.ts';
 
 const OFF_TOPIC_REPLY = 'This is not on topic.';
@@ -63,7 +63,7 @@ function turnSchema(testKeys: string[]) {
     properties: {
       intent: { type: 'string', enum: [...INTENTS] },
       answer_ids: { type: 'array', items: { type: 'string' } },
-      tests: { type: 'array', items: { type: 'string', enum: testKeys } },
+      tests: { type: 'array', items: testKeys.length ? { type: 'string', enum: testKeys } : { type: 'string' } },
       vague: { type: 'boolean' },
       reply: { type: 'string' },
     },
@@ -94,7 +94,6 @@ const clinicianSpeech = [
   /\bi(?: am|['’]m) (?:your|the) (?:doctor|physician|clinician)\b/i,
 ];
 
-const toResult = (test: CaseTest) => ({ test: test.key, label: test.label, text: test.text });
 const currentVitals = [
   ['temperature', '(?:body )?(?:temperature|temp)'],
   ['heart_rate', 'heart rate|pulse(?: rate)?'],
@@ -178,7 +177,7 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
       return {
         ...emptyReply('', 'tests'),
         tests: records.map(test => test.key),
-        results: records.length ? records.map(toResult) : [unavailableResult(label)],
+        results: records.length ? records.map(toTestResult) : [unavailableResult(label)],
       };
     }
 
@@ -226,7 +225,7 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
         intent: vague ? 'vague' : 'tests',
         answerIds: safeText && !repeats ? answerIds : [],
         tests: requested.map(test => test.key),
-        results: requested.length > 0 ? requested.map(toResult)
+        results: requested.length > 0 ? requested.map(toTestResult)
           : [unavailableResult()],
       };
     }
@@ -274,7 +273,7 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
         return toReply(output, question, history, new Set(offeredBank.map(item => item.id)), new Set(keys));
       },
 
-      async feedback(assessment: AssessmentRequest, history): Promise<Feedback> {
+      async feedback(assessment: AssessmentRequest, history, testsReviewed): Promise<Feedback> {
         const base = { expectedDiagnosis: caseData.expectedDiagnosis, keyFindings: [...caseData.keyFindings] };
         if (history.length === 0) {
           return {
@@ -288,7 +287,7 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
           purpose: 'evaluation',
           messages: [
             { role: 'system', content: FEEDBACK_INSTRUCTIONS },
-            { role: 'user', content: JSON.stringify(evaluationInput(caseData, difficulty, history, assessment)) },
+            { role: 'user', content: JSON.stringify(evaluationInput(caseData, difficulty, history, assessment, testsReviewed)) },
           ],
           schemaName: 'interview_feedback',
           schema: FEEDBACK_SCHEMA,
@@ -302,11 +301,13 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
   };
 }
 
-function evaluationInput(caseData: DatasetCase, difficulty: Difficulty, history: readonly TranscriptEntry[], assessment: AssessmentRequest) {
+function evaluationInput(
+  caseData: DatasetCase, difficulty: Difficulty, history: readonly TranscriptEntry[],
+  assessment: AssessmentRequest, testsReviewed: readonly TestResult[],
+) {
   // Facts count as obtained when the patient stated them; a vague Hard-mode reply doesn't count.
   const obtained = new Set([caseData.openingId, ...history.filter(entry => entry.intent !== 'vague').flatMap(entry => entry.answerIds)]);
   const askedTopics = new Set(history.flatMap(entry => entry.answerIds).map(id => caseData.bank.find(item => item.id === id)?.category));
-  const requested = new Set(history.flatMap(entry => entry.tests));
   const tests = [...caseData.tests, ...(caseData.priorTests ?? [])];
   return {
     difficulty,
@@ -321,7 +322,7 @@ function evaluationInput(caseData: DatasetCase, difficulty: Difficulty, history:
     })),
     topics_never_asked: unique(caseData.bank.filter(item => !isChartFact(item)).map(item => item.category)).filter(topic => topic !== 'complaint' && !askedTopics.has(topic)),
     tests_available: tests.map(test => test.key),
-    results_the_student_saw: tests.filter(test => requested.has(test.key)).map(test => ({ test: test.key, result: test.text })),
+    results_the_student_saw: testsReviewed.map(({ test, text }) => ({ test, result: text })),
     transcript: history.map((entry, index) => ({ q: index + 1, student: entry.question, patient: entry.reply, understood_as: entry.intent, tests: entry.tests })),
     student_assessment: assessment,
   };

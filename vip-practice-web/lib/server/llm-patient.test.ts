@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from '../api/client.ts';
+import type { TurnRequest } from '../api/contract.ts';
 import { createLocalApi } from '../api/local-backend.ts';
 import type { DatasetCase } from './dataset.ts';
 import { createLlmResponder } from './llm-patient.ts';
@@ -172,6 +173,68 @@ test('the feedback adds the case key and keeps the model’s points short', asyn
     ['complaint-1', true], ['courses-1', true], ['exposures-1', false],
   ]);
   assert.deepEqual(evaluation.topics_never_asked, ['exposures']);
+});
+
+test('session test options expose only current test keys and labels', async () => {
+  const { chat, requests } = fakeChat();
+  const { session } = await start('hard', chat);
+  assert.deepEqual(session.availableTests, [
+    { test: 'spirometry', label: 'Spirometry' },
+    { test: 'temperature', label: 'Temperature' },
+    { test: 'chest_ct', label: 'Chest CT' },
+  ]);
+  assert.doesNotMatch(JSON.stringify(session), /Asthma|315 L\/min|36\.8|No focal findings/);
+  assert.equal(requests.length, 0);
+});
+
+test('typed questions work for a case with no recorded investigations', async () => {
+  const { chat, requests } = fakeChat(output({ intent: 'tests', tests: ['chest_ct'] }));
+  const caseData = { ...patient, tests: [], priorTests: [] };
+  const api = createLocalApi([caseData], { delayMs: 0, responder: createLlmResponder(chat), replySource: 'llm' });
+  const { sessionId, availableTests } = await api.createSession({ difficulty: 'hard' });
+  assert.deepEqual(availableTests, []);
+  const reply = await api.sendTurn(sessionId, { clientTurnId: 'typed-test', text: 'Can I order a chest CT?' });
+  assert.deepEqual(reply.results.map(result => result.test), ['unavailable']);
+  const properties = requests[0].schema.properties as Record<string, unknown>;
+  assert.deepEqual(properties.tests, { type: 'array', items: { type: 'string' } });
+});
+
+test('a picker turn returns one exact result and grading receives only the distinct results shown', async () => {
+  const { chat, requests } = fakeChat({ summary: 'Feedback.', strengths: [], improvements: [], diagnosis_matches: true });
+  const { api, session: { sessionId }, ask } = await start('easy', chat);
+  const order = { clientTurnId: 'test-order', testKey: 'temperature' };
+  const reply = await api.sendTurn(sessionId, order);
+  const temperature = { test: 'temperature', label: 'Temperature', text: '36.8 °C' };
+  assert.deepEqual(reply.patient, { text: '', audioUrl: null });
+  assert.deepEqual(reply.results, [temperature]);
+  assert.deepEqual(await api.sendTurn(sessionId, { ...order, testKey: 'chest_ct' }), reply);
+
+  for (const request of [
+    { clientTurnId: 'mixed', testKey: 'chest_ct', text: 'Order every test.' },
+    { clientTurnId: 'null-text', testKey: 'chest_ct', text: null },
+    { clientTurnId: 'chart', testKey: 'chart-1' },
+    { clientTurnId: 'unknown', testKey: 'not-a-test' },
+    { clientTurnId: 'prefix', testKey: 'chest' },
+  ]) {
+    await assert.rejects(api.sendTurn(sessionId, request as TurnRequest), (error: unknown) =>
+      error instanceof ApiError && error.code === 'invalid_request');
+  }
+  await ask('Can I take your temperature?');
+  await ask('Can I check your heart rate?');
+  await ask('Can I see your previous results?');
+  assert.equal(requests.length, 0);
+  assert.equal((await api.endSession(sessionId)).turnCount, 4);
+  const { feedback } = await api.submitAssessment(sessionId, { workingDiagnosis: 'Asthma', rationale: 'Variable symptoms.', nextStep: 'Spirometry.' });
+  assert.deepEqual(feedback.testsReviewed, [temperature, { test: 'chart-1', label: 'Peak flow on 2025-03-01', text: '315 L/min' }]);
+
+  assert.deepEqual(requests.map(request => request.purpose), ['evaluation']);
+  const evaluation = JSON.parse(requests[0].messages[1].content);
+  assert.deepEqual(evaluation.results_the_student_saw, [
+    { test: 'temperature', result: '36.8 °C' },
+    { test: 'chart-1', result: '315 L/min' },
+  ]);
+  assert.deepEqual(evaluation.transcript[0], { q: 1, student: 'Order Temperature', patient: '', understood_as: 'tests', tests: ['temperature'] });
+  assert.doesNotMatch(JSON.stringify(evaluation.transcript), /Order every test/);
 });
 
 test('feedback for an interview without questions needs no model call', async () => {
