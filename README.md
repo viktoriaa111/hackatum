@@ -1,5 +1,11 @@
 # hackatum
 
+## Start the web app
+```sh
+npm install
+npm run dev
+```
+
 ## Download the Synthea records
 
 From the repository root, run these commands with Python 3.9 or later. The script uses Python's standard library.
@@ -40,3 +46,10 @@ Import-Csv data/synthea/conditions.csv |
 ```
 
 The data dictionary explains the CSV field names and relationships. [Synthea CSV data dictionary](https://github.com/synthetichealth/synthea/wiki/CSV-File-Data-Dictionary)
+
+## Out of scope to-dos
+1. Out of scope: Personalized learning goals
+Add a “Learning goals” tab that collects missed interview details and suggested topics to review after each examination. Students can mark items as completed and use them to guide future practice.
+2. Hints when stuck: Offer a small prompt, such as “What else would you ask about the patient’s breathing?”
+3. Voice conversations: Let students speak with the virtual patient to practice a more natural consultation.
+4. Examination history: Save previous cases, feedback, and learning goals so students can revisit them.
