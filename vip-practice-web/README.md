@@ -45,13 +45,47 @@ Calls are logged locally in `logs/openai-usage.log` with model, status, usage, a
 
 The browser demo requires a server key. `npm run try:api` remains a separate offline tool with mock replies and spends no API credits. Sessions reset when the server restarts. To use another backend, set `NEXT_PUBLIC_API_BASE_URL` in `.env.local` and restart.
 
+## Patient voice
+
+The student types; the patient's reply is read aloud, and its words appear in the chat as they are spoken (synced subtitles). The text-to-speech only reads the reply text it is given; it never writes its own answer.
+
+### Turn it on
+
+1. Copy `.env.example` to `.env.local` in this folder and add the OpenAI API key. The key stays on the server; `.env.local` is git-ignored.
+2. Restart `npm run dev`. The terminal prints `Patient voice on (gpt-4o-mini-tts).`
+
+The same key runs the AI patient and the voice, so each question costs two paid calls (one reply, one voice); replays are free. `VIP_VOICE=off` keeps the AI patient but turns the voice off. `OPENAI_TTS_MODEL` picks another voice model, and `OPENAI_BASE_URL` points at a compatible proxy or a local fake TTS server for free browser tests. 
+
+### How it works
+
+- `POST /turns` returns the text at once with an `audioUrl`. The browser shows the text, then requests `GET /api/sessions/{id}/audio/{replyId}`.
+- The server makes one TTS call per reply and streams the MP3 as it arrives, so playback starts on the first chunk. It keeps a copy, so replays, repeated turns and double requests don't pay again.
+- The voice depends on the patient: marin (woman under 50), shimmer (woman 50+), ash (man under 50) or cedar (man 50+).
+- Limits: 10 s to first audio, 30 s per call, 1,500 characters (longer replies stay text only and are never cut), 60 calls per interview. Nothing is retried automatically.
+
+### What the student sees
+
+- **Synced subtitles:** words appear as the patient says them. TTS gives no word timings, so the timing is estimated from word length and punctuation, starting at 14 characters per second and corrected after each reply that plays to the end. The audio is never delayed for this. The whole reply appears at once when the audio is stopped, blocked, failed, muted, or has not started after 2 seconds, and screen readers always get the full text. The subtitles button next to the mute button switches to showing the text instantly (useful in a loud room).
+- **Test results** that the student requests appear as their own messages and are not read aloud. A reply with only test results and no patient words stays silent.
+- **Speaking… / Stop** while a reply plays, and **Replay** afterwards.
+- A new question stops the current reply at once. Audio from older replies never plays late.
+- **Play reply** if the browser blocks autoplay. **Audio unavailable / Try again** if TTS fails; the text stays and the interview continues.
+- A mute button next to the difficulty badge. Ending or leaving the interview stops the audio and cancels calls still running on the server.
+
+### Logs
+
+`logs/voice.log` (git-ignored) gets one JSON line per TTS call (model, voice, status, characters, bytes, first-byte and total time, request ID, token usage) and per measured reply (question → text shown, text shown → first sound). It never contains text, audio or keys.
+
+Microphone input (asking out loud) is a possible later extension.
+
 ## Main files
 
 - `app/page.tsx`: screens and navigation
 - `app/globals.css`: responsive design and card press feedback
 - `app/layout.tsx`: page metadata and root layout
 - `lib/api/`: API contract types, HTTP client and the session engine with mock replies
-- `lib/server/`: dataset loader, AI patient and feedback (`llm-patient.ts`), OpenAI client and usage log (`openai.ts`), and the demo backend used by `app/api/sessions/`
+- `lib/server/`: dataset loader, AI patient and feedback (`llm-patient.ts`), OpenAI client and usage log (`openai.ts`), text-to-speech (`speech.ts`), and the demo backend used by `app/api/sessions/`
+- `lib/voice/`: browser audio player and the latency report
 
 
 ## Optional datasets

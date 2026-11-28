@@ -1,6 +1,6 @@
 # Interview API contract
 
-**Status: draft v0.5 for issue #3.** The frontend proposed this draft, and whoever builds the backend needs to agree to it. Until the real backend exists, the web app's own demo backend (`vip-practice-web/app/api/sessions/`) implements these routes: with an OpenAI key, an AI model writes the replies and feedback; without one, replies are random mock answers. The screens label both as demo data. The TypeScript copy of these types lives in `vip-practice-web/lib/api/contract.ts`. Change both files together.
+**Status: draft v0.5 for issue #3.** The frontend proposed this draft, and whoever builds the backend needs to agree to it. Until the real backend exists, the web app's own demo backend (`vip-practice-web/app/api/sessions/`) implements these routes: with an OpenAI key, an AI model writes the replies and feedback; without one, replies are random mock answers. The screens label both as demo data. Issue #6 adds the patient voice: every patient reply is read aloud with text-to-speech (see Patient replies). The TypeScript copy of these types lives in `vip-practice-web/lib/api/contract.ts`. Change both files together.
 
 ## How the interview works
 
@@ -9,8 +9,11 @@ The student types; the patient speaks.
 1. The student types a question in the browser.
 2. The backend loads the case facts for this session from the Synthea database. These are filtered records with LLM-added symptom details.
 3. The backend sends the facts, the conversation so far and the difficulty to the LLM. Easy patients answer clearly and fully; hard patients give short, vague answers in everyday language that need follow-up questions.
-4. The backend turns the LLM's answer into speech with text-to-speech (TTS).
-5. The browser plays the speech and shows the patient's words in the chat, word by word, as they are spoken.
+4. The backend returns the reply text at once.
+5. The browser requests the reply's audio. The backend reads exactly that text aloud with text-to-speech (TTS) and streams it, so playback starts as soon as the first audio arrives.
+6. The chat shows the words as they are spoken, with timing estimated in the browser (TTS gives no word timings). Whenever the audio is not playing normally, the whole text is shown at once.
+
+Students only type. Speaking to the patient with a microphone is a possible later extension.
 
 ## Basics
 
@@ -30,13 +33,23 @@ The student types; the patient speaks.
 Every patient reply, including the opening line, has this shape:
 
 ```json
-{ "text": "About three weeks ago, I think.", "audioUrl": "http://127.0.0.1:8000/audio/turn_3.mp3" }
+{ "text": "About three weeks ago, I think.", "audioUrl": "/api/sessions/ses_8f2c1a/audio/turn_3" }
 ```
 
-- `audioUrl` is the TTS recording, as an absolute URL or a `data:` URL. The browser plays it.
-- `text` is exactly what the audio says. The frontend shows it in the chat, and the feedback step uses it too.
-- **Word by word:** the chat reveals `text` one word at a time while the audio plays, following how far playback has progressed. The backend does not need to send word timings. If the student presses Stop or the audio cannot play, the rest of the text appears at once, so no part of the answer is lost.
-- If TTS fails, the backend still returns the reply with `audioUrl: null`. The browser then speaks `text` with its built-in voice and reveals the words the same way, so the patient always speaks.
+- `text` is exactly what the audio says. The chat reveals it word by word during playback, or in full straight away when there is no audio, and the feedback step uses it too. The backend sends no word timings.
+- `audioUrl` is where the browser streams the spoken reply (MP3), as a same-origin path or an absolute URL. Requesting it starts the TTS call, so the text never waits for audio. Requesting it again (replay) returns the same audio without a new TTS call.
+- `results` (test results the student asked for) are shown as separate messages and never spoken.
+- `audioUrl` is `null` when the reply is text only: the voice is off (no API key), or the text is empty or too long to read aloud. The interview carries on as normal.
+- If the audio request fails, it returns an error (for example `503 audio_unavailable`). The text stays visible, the browser shows "Audio unavailable" with a Try again button, and the student can keep asking questions. Nothing is retried automatically.
+
+### `GET /sessions/{sessionId}/audio/{replyId}`
+
+Streams the spoken version of one reply that the backend already returned (`replyId` is `opening` or the turn ID). It never reads text sent by the browser.
+
+- `200` with `Content-Type: audio/mpeg`, streamed as it is generated.
+- `404 audio_not_found`: no such session or reply, or the session has ended.
+- `429 audio_limit_reached`: the interview reached its TTS call limit.
+- `503 audio_unavailable`: TTS failed or produced no audio in time.
 
 ## What the patient says
 
@@ -60,7 +73,8 @@ The student can request an examination or test in a normal message, for example 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `POST` | `/sessions` | Start an interview with a random case at the chosen difficulty |
-| `POST` | `/sessions/{sessionId}/turns` | Send one typed question and get the patient's spoken reply |
+| `POST` | `/sessions/{sessionId}/turns` | Send one typed question and get the patient's reply text and audio URL |
+| `GET` | `/sessions/{sessionId}/audio/{replyId}` | Stream the spoken reply |
 | `POST` | `/sessions/{sessionId}/end` | End the interview |
 | `POST` | `/sessions/{sessionId}/assessment` | Submit the working diagnosis, rationale and next step, and get feedback |
 
@@ -80,7 +94,7 @@ Response `201`. `patient` holds only the information shown in the interview head
   "status": "active",
   "difficulty": "hard",
   "patient": { "displayName": "Anna", "age": 47, "sex": "female" },
-  "opening": { "text": "Hi. My daughter said I should come in.", "audioUrl": "http://127.0.0.1:8000/audio/ses_8f2c1a_opening.mp3" },
+  "opening": { "text": "Hi. My daughter said I should come in.", "audioUrl": "/api/sessions/ses_8f2c1a/audio/opening" },
   "createdAt": "2026-11-28T14:05:00Z",
   "replySource": "llm"
 }
@@ -108,7 +122,7 @@ Response `200`. `results` is empty unless the message requested tests:
 {
   "turnId": "turn_3",
   "clientTurnId": "0b6f2e7a-3c1d-4e59-9a0f-1d2c3b4a5e6f",
-  "patient": { "text": "Sure, go ahead.", "audioUrl": "http://127.0.0.1:8000/audio/turn_3.mp3" },
+  "patient": { "text": "Sure, go ahead.", "audioUrl": "/api/sessions/ses_8f2c1a/audio/turn_3" },
   "results": [
     { "test": "spirometry", "label": "Spirometry", "text": "FEV₁ 2.6 L and FVC 4.0 L before bronchodilator (FEV₁/FVC 0.65); FEV₁ 3.1 L and FVC 4.1 L after (FEV₁/FVC 0.76)." },
     { "test": "temperature", "label": "Temperature", "text": "36.8 °C" }

@@ -36,7 +36,7 @@ This file preserves the product brief, current implementation status, and open d
 - `vip-practice-web/` contains a Next.js/React/TypeScript demo with specialty selection, Easy/Hard interview modes, a three-field assessment (working diagnosis, rationale, next step), feedback, and a demo profile. The API between the interview screens and the backend is drafted in `docs/api-contract.md`.
 - **AI patient prototype:** with a server-side `OPENAI_API_KEY`, the web backend generates natural replies in one call using the patient's case facts, recent exchanges, and disclosed fact IDs. Easy is more forthcoming. Hard uses ordinary language and sometimes needs follow-up. Unrelated questions get “This is not on topic.” The browser backend requires a key. The CLI keeps a separate offline mock.
 - **Longitudinal history:** new Synthea runs export earlier conditions, medications, allergies, procedures and selected results with provenance. The case's diagnostic visit and later events are excluded from this history. Previous results and current results are retrieved from the server when requested, and the expected diagnosis is reserved for feedback. Existing cohorts still load and can be regenerated for expanded history.
-- `tools/voice-smoke/` contains the standalone typed-input Realtime voice diagnostic and four voice comparison profiles. Text appears before buffered playback. Integration with patient cases and the web interview remains pending.
+- **Patient voice (issue #6):** the web app reads every patient reply aloud with OpenAI text-to-speech, with synced subtitles. Requested test results are shown but not spoken. See "Patient voice" below.
 - The Avelios presentation PDFs are available in the parent workspace folder, outside this repository.
 - Clinical review of the teaching cases and integration with the web interview and assessment remain open work.
 
@@ -46,68 +46,15 @@ This file preserves the product brief, current implementation status, and open d
 - CSV tables: https://github.com/synthetichealth/synthea/wiki/CSV-File-Data-Dictionary
 - Separate symptom export: https://github.com/synthetichealth/synthea/wiki/Symptoms-Export
 
-## Latest voice direction
+## Patient voice (issue #6)
 
-- Student input is typed; microphone input is no longer required.
-- `tools/voice-smoke/` now tests typed text → generated spoken reply with matching
-  transcript displayed in the browser. It remains separate from the interview UI.
-- Uses the existing Realtime model, receive-only WebRTC audio, one attempt,
-  bounded output, timeout and no automatic retries. Five offline checks pass.
-- The user supplied screenshots of a successful previous audio-input live call:
-  response completed, 174 tokens, 1056 ms commit-to-playback-start event timing.
-  The revised typed-input test has not been live-verified.
-
-## Buffered Realtime test
-
-- User chose complete transcript first, then buffered Realtime playback, without
-  a separate TTS call. The standalone test silently records remote audio in memory.
-- Keeps per-turn messages, skips stale audio, and allows another typed question
-  after audio playback/buffering failures. Incomplete replies are labelled.
-- Up to three UI turns within one 30-second connection; server watchdog unchanged.
-- Nine mocked/offline voice tests pass. No paid call was made for this change.
-  Browser recording/playback and added buffering latency need a live check.
-- This is still the separate diagnostic, not the main patient interview UI.
-
-- User's first buffered live test returned completed text but no playable audio.
-  Revised capture to use a resumed Web Audio graph, explicit record/play-compatible
-  MIME type, a 300 ms packet tail, and detailed playback/buffering errors.
-  Offline tests pass; actual browser playback is still unverified.
-
-- User requests saving diagnostic logs after every test. Server now appends
-  allowlisted metadata to ignored `tools/voice-smoke/logs/voice-test.log`; client
-  posts usage, buffering, playback and decoded audio signal diagnostics. Restart
-  server/refresh required. Last user-reported silent run had a closed tab and its
-  browser log was unavailable; saved as user report, not API evidence.
-
-- Latest persisted live diagnostics: 140 tokens, 2197-byte WebM, peak/rms about
-  2e-34 (silent), playback started after 4347 ms; user heard the free beep.
-- Added active zero-volume HTML sink for the remote WebRTC track before recording
-  or sending a question. Free local Chromium WebRTC loopback capture passed:
-  peak 0.10155, 28731 bytes. Result appended to local diagnostic log.
-- `/audio-check` serves the synthetic check with no OpenAI requests. Live OpenAI
-  playback is still unverified after this latest change; do not claim it succeeded.
-
-## Voice profile comparison
-
-- Added four standalone test profiles: woman/man under 50 or 50 and over.
-  Age 50 is included in the latter group. Acting ages 35 and 65 are approximate.
-- Uses marin/shimmer/ash/cedar respectively. No clinical data or difficulty changes.
-- One identical short sentence, one paid UI turn per connection, 128 output-token
-  cap, no retries. Restart server and refresh to test another profile.
-- Local replay and explicit sample download are free. Completed samples survive
-  stopping the connection; refresh discards them unless downloaded.
-- Logs include model/profile/voice plus response ID and text/audio usage fields.
-- 13 offline tests pass; no paid profile tests were run by the agent.
-
-## Branch integration
-
-- Merged current main and shared Synthea commit `f930442` into the voice branch.
-  Keep the `pulmonology_ds_creation/` implementation and disease answer banks;
-  removed the superseded duplicate `pulmonology/` package and root CLI.
-- `python -m pulmonology_ds_creation generate 1` creates five patients and writes
-  patients/assessment/hard-context JSON under local `data/`. These files, keys,
-  and voice diagnostic logs stay ignored by Git.
-- Standalone voice code/profile tests are preserved; integrating approved patient
-  facts into dialogue and the main web interview remains separate work.
-- Integration verified: 49 Python tests, 13 mocked voice tests, 3 web tests,
-  frontend typecheck, CLI help, and no merge markers. No paid API calls.
+- Students type; microphone input is a possible later extension. The patient engine (#5, teammates) decides the words; the voice only reads that exact text.
+- Flow: the turn response returns the reply text at once with an `audioUrl` (`/api/sessions/{id}/audio/{replyId}`). The browser shows the text, then requests the audio. The server makes one `gpt-4o-mini-tts` call (MP3, server-sent events) and streams the audio to the browser as it arrives, so playback starts on the first chunk.
+- Voices from the #2 comparison: marin (woman under 50), shimmer (woman 50+), ash (man under 50), cedar (man 50+). One voice per session.
+- Each reply costs at most one TTS call: replay, double requests and repeated turns reuse the stored audio. No automatic retries; "Try again" is a student click. Limits: 10 s to first audio, 30 s per call, 1,500 characters (longer replies stay text-only, never cut), 60 calls per session.
+- Synced subtitles: words appear as they are spoken. Timing is estimated (word length + punctuation pauses, 14 chars/s to start, recalibrated from each finished reply; live replies measured 13–17 chars/s). Full text at once if audio stops, fails, is blocked or muted, or has not started within 2 s. A toggle shows text instantly instead.
+- Live test 2026-11-28 (4 calls, shimmer): first TTS byte 0.9–1.2 s, text shown → first sound 1.2–1.6 s, 167–198 tokens per call.
+- Handled in the browser: a new question stops the old audio, late events from older replies are ignored, blocked autoplay shows a Play button, failures show "Audio unavailable" with Try again, mute toggle, and leaving or ending the interview stops audio. Ending the session also cancels TTS calls still running on the server.
+- `vip-practice-web/logs/voice.log` (git-ignored) records each TTS call (model, voice, status, characters, bytes, first-byte and total time, request ID, token usage) and each measured playback (question → text, text → first sound). Never text, audio or keys.
+- Mocked tests cover the server and player. A live run with a working key is still needed to report real latency; the key in the old voice test returned `invalid_api_key` on 2026-11-28.
+- History: the earlier standalone Realtime test (`tools/voice-smoke/`, issue #2) was removed because the Realtime model writes its own answer and cannot reliably read a given text.

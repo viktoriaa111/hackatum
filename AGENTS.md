@@ -9,7 +9,7 @@ Keep this file in version control so the team shares the same guidance.
 - Keep changes focused on the requested task. Inspect existing code before adding files.
 - Follow the existing structure: `vip-practice-web/` for the web app, `tests/` for
   Python tests, `pulmonology_ds_creation/` for case generation and disease answer
-  banks, and `tools/` for standalone development diagnostics. Use
+  banks. Use
   `python -m pulmonology_ds_creation` as the CLI entry point.
 - Prefer small, readable modules and reuse existing helpers. Avoid unnecessary
   dependencies, abstractions, duplicate implementations, and speculative features.
@@ -52,7 +52,7 @@ Keep this file in version control so the team shares the same guidance.
 ## OpenAI call logs and remaining budget
 
 - After every live OpenAI test, inspect and preserve the local diagnostic log.
-  The voice diagnostic writes to `tools/voice-smoke/logs/voice-test.log`.
+  The web app's patient voice writes to `vip-practice-web/logs/voice.log`.
   Keep logs ignored by Git; never record credentials, conversation text, or audio.
 - Track each paid request with timestamp, model, endpoint, status, available
   request/session/response identifiers, latency, and usage. Record separate text,
