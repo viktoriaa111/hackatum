@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="77 80 1100 1100" role="img" aria-label="VIP logo">
+  <rect x="77" y="80" width="1100" height="1100" fill="#002466"/>
+  <g fill="#ececec">
+    <!-- V -->
+    <polygon points="135,413 228,413 362,725 510,413 600,413 388,848 330,848"/>
+    <!-- I -->
+    <rect x="641" y="413" width="84" height="435"/>
+    <!-- P bowl (the stem is the reflex hammer) -->
+    <path d="M958 413H975C1070 413 1130 470 1130 552C1130 635 1070 692 975 692H900L887 615H985C1025 615 1045 590 1045 552C1045 515 1025 490 985 490H962C968 465 966 438 958 413Z"/>
+  </g>
+  <!-- stethoscope: navy outline cuts into the V, white tube on top -->
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path id="tube" d="M370 612V745C370 808 405 836 455 836C500 836 524 795 547 742" stroke="#002466" stroke-width="44"/>
+    <path d="M370 612V745C370 808 405 836 455 836C500 836 524 795 547 742" stroke="#fff" stroke-width="20"/>
+    <path d="M322 421C286 424 266 452 280 482L315 548C330 585 350 602 370 602C390 602 410 585 425 548L458 482C472 452 452 424 408 421" stroke="#002466" stroke-width="34"/>
+    <path d="M322 421C286 424 266 452 280 482L315 548C330 585 350 602 370 602C390 602 410 585 425 548L458 482C472 452 452 424 408 421" stroke="#fff" stroke-width="14"/>
+    <path d="M370 602V625" stroke="#fff" stroke-width="20"/>
+  </g>
+  <g fill="#fff">
+    <circle cx="322" cy="421" r="17"/>
+    <circle cx="408" cy="421" r="17"/>
+    <circle cx="315" cy="548" r="10"/>
+    <circle cx="425" cy="548" r="10"/>
+    <circle cx="558" cy="712" r="47" fill="#002466"/>
+    <circle cx="558" cy="712" r="39"/>
+    <circle cx="558" cy="712" r="22" fill="#002466"/>
+  </g>
+  <!-- reflex hammer -->
+  <g fill="#fff">
+    <rect x="848" y="403" width="17" height="215" rx="8.5"/>
+    <path d="M848 612H866C876 670 890 740 888 800C886 835 871 849 858 849C843 849 828 832 828 796C828 746 838 672 848 612Z"/>
+    <path d="M836 424L791 435C768 441 764 472 789 479L836 494Z"/>
+    <path d="M877 413L921 407C944 404 951 436 946 470C941 503 931 512 915 510L877 502Z"/>
+  </g>
+</svg>
