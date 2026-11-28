@@ -1,6 +1,22 @@
-*.pdf
-/data/.pulmonology-*/
-/data/pulmonology*/
+# Generated data and downloaded Synthea runtime
+/data/
 /synthea-with-dependencies.jar
-/pulmonology_ds_creation/synthea-with-dependencies.jar
+
+# Python and JavaScript build artifacts
 __pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.next/
+*.tsbuildinfo
+
+# Local credentials and machine files
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.Rhistory
+*.log
+
+/pulmonology_ds_creation/synthea-with-dependencies.jar
