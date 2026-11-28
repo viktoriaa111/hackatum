@@ -32,7 +32,8 @@ class PulmonologyExportTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.csv_dir = Path(temporary.name)
+        self.csv_dir = Path(temporary.name) / "csv"
+        self.csv_dir.mkdir()
         self.patients = [("p1", "1988-06-18", "", "F")]
         self.encounters = [
             ("e1", "2026-05-12T10:30:00Z", "p1", "outpatient", "195967001"),
@@ -92,9 +93,31 @@ class PulmonologyExportTest(unittest.TestCase):
             "synthea_context": {
                 "encounter": {"id": "e1", "start": "2026-05-12T10:30:00Z", "class": "outpatient"},
             },
+            "past_symptoms": [],
+            "chart_history": [],
         }])
         self.assertNotIn("hard_answers", assessments[0])
         self.assertEqual(context, [{"id": "p1", "hard_answers": self.hard_answers}])
+
+    def test_patient_history_uses_optional_imaging_and_symptom_exports_alongside_providers(self):
+        self.write_csv("providers.csv", "Id,NAME,SPECIALITY", [("pr1", "Example Provider", "GENERAL PRACTICE")])
+        self.write_csv("imaging_studies.csv", "Id,DATE,PATIENT,ENCOUNTER,MODALITY_DESCRIPTION,BODYSITE_DESCRIPTION", [
+            ("img1", "2026-04-12T10:45:00Z", "p1", "e2", "X-ray", "Chest"),
+        ])
+        symptoms_dir = self.csv_dir.parent / "symptoms" / "csv"
+        symptoms_dir.mkdir(parents=True)
+        (symptoms_dir / "symptoms.csv").write_text(
+            "PATIENT,AGE_BEGIN,PATHOLOGY,SYMPTOMS\np1,35,Sinusitis,headache:40;runny_nose:20\n",
+            encoding="utf-8",
+        )
+
+        patients, _, _ = self.export()
+
+        self.assertEqual(patients[0]["past_symptoms"], [{"age": 35, "symptoms": ["headache", "runny nose"]}])
+        self.assertEqual(patients[0]["chart_history"], [{
+            "topic": "prior_exam", "date": "2026-04-12", "detail": "X-ray Chest",
+            "source": {"table": "imaging_studies", "encounter_id": "e2", "code": None},
+        }])
 
     def test_context_uses_latest_recognized_vaccine_per_group_on_or_before_visit(self):
         self.encounters.extend([
@@ -336,7 +359,9 @@ class PulmonologyExportTest(unittest.TestCase):
             "lung-pathology": "Lung biopsy confirms invasive adenocarcinoma.",
         })
 
-        self.assertEqual(set(patients[0]), {"id", "age", "gender", "history", "synthea_context"})
+        self.assertEqual(set(patients[0]), {
+            "id", "age", "gender", "history", "synthea_context", "past_symptoms", "chart_history",
+        })
         self.assertNotIn("254637007", json.dumps(patients))
         assessment = assessments[0]
         self.assertEqual(assessment["diagnosis"]["code"], "254637007")

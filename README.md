@@ -24,6 +24,8 @@ The number is the patient count **per disease**. This command creates five cases
 
 By default, a successful run writes or replaces `data/patients.json`, `data/assessment.json`, `data/hard_context.json`, and `data/records.json`. Use `--data-dir` to choose a different output directory, `--seed` to vary the reproducible sample, `--jar` for a JAR elsewhere, or `--java` for a specific Java installation.
 
+A fresh cohort also exports prior Synthea chart entries in each patient’s `chart_history`, with dates and links to the originating record. Earlier conditions, examinations, medications, allergies, and available results can be used in the web interview. An absent entry remains unknown.
+
 ## Inspect the dataset
 
 ```powershell

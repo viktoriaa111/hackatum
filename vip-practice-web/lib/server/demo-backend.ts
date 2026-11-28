@@ -1,7 +1,4 @@
-// The demo backend behind app/api/sessions/**. It serves random patients from the generated
-// Synthea dataset in data/. With OPENAI_API_KEY set (in .env.local), an AI model understands each
-// question and writes the replies and feedback (lib/server/llm-patient.ts). Without a key, replies are
-// MOCK random answers (lib/api/local-backend.ts). Set NEXT_PUBLIC_API_BASE_URL to use a real backend instead.
+// Serves synthetic cases and AI responses through the app's interview routes.
 
 import { statSync } from 'node:fs';
 import path from 'node:path';
@@ -39,20 +36,24 @@ function getBackend(): Backend {
     );
   }
   const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new ApiError(
+      'service_unavailable', 'The AI patient needs a server API key before you can start an interview.', true, 503,
+    );
+  }
   const model = process.env.OPENAI_MODEL?.trim() || DEFAULT_MODEL;
   // Rebuild when the dataset is regenerated or the key or model changes (sessions in progress are dropped).
-  const settings = [dir, statSync(path.join(dir, 'patients.json')).mtimeMs, apiKey ? `${model}:${apiKey.slice(-6)}` : 'random'].join('|');
+  const settings = [dir, statSync(path.join(dir, 'patients.json')).mtimeMs,
+    statSync(path.join(dir, 'assessment.json')).mtimeMs, model, apiKey.slice(-6)].join('|');
   if (store.__vipDemoBackend?.settings === settings) return store.__vipDemoBackend;
 
   const cases = loadDatasetCases(dir);
-  const api = apiKey
-    ? createLocalApi(cases, {
-        delayMs: 0,
-        replySource: 'llm',
-        responder: createLlmResponder(createOpenAiChat({ apiKey, model, logFile: usageLogFile() })),
-      })
-    : createLocalApi(cases, { replySource: 'random' });
-  console.log(`Demo backend: ${cases.length} Synthea patients from ${dir}; replies: ${apiKey ? `AI (${model})` : 'random mock (no OPENAI_API_KEY)'}`);
+  const api = createLocalApi(cases, {
+    delayMs: 0,
+    replySource: 'llm',
+    responder: createLlmResponder(createOpenAiChat({ apiKey, model, logFile: usageLogFile() })),
+  });
+  console.log(`Demo backend: ${cases.length} Synthea patients from ${dir}; replies: AI (${model})`);
   store.__vipDemoBackend = { api, settings };
   return store.__vipDemoBackend;
 }
