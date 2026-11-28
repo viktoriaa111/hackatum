@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from './client.ts';
+import { limits } from './contract.ts';
 import { sampleCase } from './fixtures.ts';
-import { createLocalApi, shuffleBag, type LocalCase } from './local-backend.ts';
+import { createLocalApi, shuffleBag, type LocalCase, type ResponderFactory } from './local-backend.ts';
 
 const turn = (text: string, clientTurnId: string = crypto.randomUUID()) => ({ clientTurnId, text });
 const rejectsWith = (promise: Promise<unknown>, code: string) =>
@@ -14,6 +15,25 @@ const otherCase: LocalCase = {
   patient: { displayName: 'Thomas', age: 58, sex: 'male' },
   expectedDiagnosis: 'Chronic obstructive lung disease',
 };
+const feedback = { expectedDiagnosis: 'Asthma', keyFindings: [], summary: 'Good work.', strengths: [], improvements: [] };
+
+/** A responder whose first reply or feedback fails, like a model that is briefly unavailable. */
+function failsOnce(): ResponderFactory<LocalCase> {
+  let replies = 0;
+  let feedbacks = 0;
+  return () => ({
+    async reply() {
+      replies += 1;
+      if (replies === 1) throw new Error('model unavailable');
+      return { text: 'Better now.', intent: 'answer', answerIds: [], tests: [], results: [] };
+    },
+    async feedback() {
+      feedbacks += 1;
+      if (feedbacks === 1) throw new Error('model unavailable');
+      return feedback;
+    },
+  });
+}
 
 test('the shuffle bag uses every item once before repeating, and never twice in a row', () => {
   const next = shuffleBag(['a', 'b', 'c']);
@@ -33,18 +53,18 @@ test('each new examination gets a random patient from the cases', async () => {
   const api = createLocalApi([sampleCase, otherCase], { delayMs: 0 });
   const first = await api.createSession({ difficulty: 'easy' });
   const second = await api.createSession({ difficulty: 'easy' });
-  assert.deepEqual(
-    [first.patient.displayName, second.patient.displayName].sort(),
-    ['Anna', 'Thomas'],
-  );
+  assert.deepEqual([first.patient.displayName, second.patient.displayName].sort(), ['Anna', 'Thomas']);
+  assert.equal(first.replySource, 'random');
 });
 
-test('replies are random answers from the patient, whatever the question', async () => {
+test('the mock replies are random answers from the patient, whatever the question', async () => {
   const api = createLocalApi([sampleCase], { delayMs: 0 });
   const { sessionId } = await api.createSession({ difficulty: 'easy' });
   const replies = [];
   for (const _ of sampleCase.answers.easy) {
-    replies.push((await api.sendTurn(sessionId, turn('Hello?'))).patient.text);
+    const reply = await api.sendTurn(sessionId, turn('Hello?'));
+    assert.deepEqual(reply.results, []);
+    replies.push(reply.patient.text);
   }
   assert.deepEqual([...replies].sort(), [...sampleCase.answers.easy].sort());
 });
@@ -92,6 +112,42 @@ test('empty, too long, late and unknown-session questions are refused', async ()
   await rejectsWith(api.sendTurn('demo_ses_999', turn('Hello')), 'session_not_found');
   await api.endSession(sessionId);
   await rejectsWith(api.sendTurn(sessionId, turn('Do you smoke?')), 'session_ended');
+});
+
+test('an interview stops at the question limit', async () => {
+  const api = createLocalApi([sampleCase], { delayMs: 0 });
+  const { sessionId } = await api.createSession({ difficulty: 'easy' });
+  for (let i = 0; i < limits.maxTurnsPerSession; i++) await api.sendTurn(sessionId, turn(`Question ${i}`));
+  await rejectsWith(api.sendTurn(sessionId, turn('One more?')), 'turn_limit_reached');
+});
+
+test('a failed reply is a retryable error, and the same clientTurnId can be sent again', async t => {
+  t.mock.method(console, 'error', () => {});
+  const api = createLocalApi([sampleCase], { delayMs: 0, responder: failsOnce() });
+  const { sessionId } = await api.createSession({ difficulty: 'easy' });
+  const id = crypto.randomUUID();
+  await assert.rejects(api.sendTurn(sessionId, turn('Hello?', id)), (error: unknown) =>
+    error instanceof ApiError && error.code === 'service_unavailable' && error.retryable);
+  assert.equal((await api.sendTurn(sessionId, turn('Hello?', id))).patient.text, 'Better now.');
+  assert.equal((await api.endSession(sessionId)).turnCount, 1);
+});
+
+test('a failed feedback keeps the session ended, so the student can submit again', async t => {
+  t.mock.method(console, 'error', () => {});
+  const api = createLocalApi([sampleCase], { delayMs: 0, responder: failsOnce() });
+  const { sessionId } = await api.createSession({ difficulty: 'easy' });
+  await api.endSession(sessionId);
+  await rejectsWith(api.submitAssessment(sessionId, assessment), 'service_unavailable');
+  const result = await api.submitAssessment(sessionId, assessment);
+  assert.equal(result.feedback.summary, 'Good work.');
+});
+
+test('two clicks on submit while the feedback is being written give one result', async () => {
+  const api = createLocalApi([sampleCase], { delayMs: 0 });
+  const { sessionId } = await api.createSession({ difficulty: 'easy' });
+  await api.endSession(sessionId);
+  const [first, second] = await Promise.all([api.submitAssessment(sessionId, assessment), api.submitAssessment(sessionId, assessment)]);
+  assert.equal(first.assessmentId, second.assessmentId);
 });
 
 test('the assessment needs an ended session and all three fields, then reveals the diagnosis once', async () => {
