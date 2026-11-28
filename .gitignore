@@ -1,6 +1,9 @@
 *.pdf
 /data/.pulmonology-*/
 /data/pulmonology*/
+/data/assessment.json
+/data/hard_context.json
+/data/patients.json
 /synthea-with-dependencies.jar
 /pulmonology_ds_creation/synthea-with-dependencies.jar
 __pycache__/
