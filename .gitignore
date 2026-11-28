@@ -18,3 +18,5 @@ node_modules/
 .idea/
 .Rhistory
 *.log
+
+/pulmonology_ds_creation/synthea-with-dependencies.jar

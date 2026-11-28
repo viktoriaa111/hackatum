@@ -1,10 +1,10 @@
 # VIP Practice web
 
-Next.js App Router, React, and TypeScript prototype for patient interview practice.
+A separate Next.js App Router, React, and TypeScript version of the VIP Practice SwiftUI demo. The iPhone project is unchanged.
 
 ## Run locally
 
-Use Node.js 22 or newer. From the repository root:
+Use Node.js 22 or newer and run these commands from the repository root.
 
 ```sh
 cd vip-practice-web
