@@ -8,8 +8,9 @@ Keep this file in version control so the team shares the same guidance.
 
 - Keep changes focused on the requested task. Inspect existing code before adding files.
 - Follow the existing structure: `vip-practice-web/` for the web app, `tests/` for
-  Python tests, `pulmonology/` for case generation helpers, and `tools/` for standalone
-  development diagnostics. Keep `synthea.py` as the root CLI entry point.
+  Python tests, `pulmonology_ds_creation/` for case generation and disease answer
+  banks, and `tools/` for standalone development diagnostics. Use
+  `python -m pulmonology_ds_creation` as the CLI entry point.
 - Prefer small, readable modules and reuse existing helpers. Avoid unnecessary
   dependencies, abstractions, duplicate implementations, and speculative features.
 - Keep temporary downloads, generated datasets, build output, logs, credentials,

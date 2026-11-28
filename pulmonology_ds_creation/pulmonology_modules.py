@@ -1,9 +1,11 @@
 """Build a Synthea run from sampled pulmonology interview histories."""
 
+import base64
+import json
 import random
 from datetime import date, timedelta
 
-from .pulmonology_context import HARD_CONTEXT_FIELDS, generate_hard_context
+from .pulmonology_context import generate_hard_context
 from .pulmonology_evidence import LUNG_CANCER_CODES, PANEL_FIELDS, clinical_observations
 from .pulmonology_history import HISTORY_FIELDS, generate_histories
 
@@ -28,18 +30,27 @@ CASE_DIAGNOSES = {
 LOCAL_SYSTEM = "urn:hackatum:pulmonology"
 SPIROMETRY_PROCEDURE = "127783003"
 ENCOUNTER = "Pulmonology_Visit"
-# Synthea's CSV writer replaces literal commas in text observations with spaces.
-CSV_COMMA_PLACEHOLDER = "[comma]"
+HARD_CONTEXT_CODES = {f"hard-context-{topic}": topic for topic in HISTORY_FIELDS}
+
+
+def encode_interview_answers(answers):
+    # The Synthea CSV writer replaces commas in text observations.
+    payload = json.dumps(answers, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(payload).decode("ascii")
+
+
+def decode_interview_answers(value):
+    return json.loads(base64.b64decode(value, validate=True).decode("utf-8"))
 
 
 def _observations(history, panel, context):
     for code, label in HISTORY_FIELDS.items():
-        category = "social-history" if code == "exposure-history" else "survey"
-        yield code, label, category, "", history[code].replace(",", CSV_COMMA_PLACEHOLDER)
+        category = "social-history" if code == "exposures" else "survey"
+        yield code, label, category, "", encode_interview_answers(history[code])
     for code, (label, category, unit) in PANEL_FIELDS.items():
         yield code, label, category, unit, panel[code]
-    for code, (_, label) in HARD_CONTEXT_FIELDS.items():
-        yield code, label, "survey", "", context[code].replace(",", CSV_COMMA_PLACEHOLDER)
+    for code, topic in HARD_CONTEXT_CODES.items():
+        yield code, f"Hard-mode {HISTORY_FIELDS[topic]}", "survey", "", encode_interview_answers(context[topic])
 
 
 def build_inputs(diagnosis, count, seed, reference_date):
@@ -112,7 +123,7 @@ def build_inputs(diagnosis, count, seed, reference_date):
             }),
         ]
         attribute = "pulmonology_observation"
-        context = generate_hard_context(history, rng.getrandbits(32))
+        context = generate_hard_context(diagnosis, history, rng.getrandbits(32))
         for observation_code, label, category, unit, value in _observations(history, panel, context):
             observation = {
                 "type": "Observation",

@@ -2,14 +2,15 @@ import re
 import unittest
 from collections import defaultdict
 
-from pulmonology_ds_creation.pulmonology_history import generate_histories
+from pulmonology_ds_creation.pulmonology_history import generate_histories, history_answers
 
 
 DIAGNOSES = ("asthma", "copd", "acute-bronchitis", "cystic-fibrosis", "lung-cancer")
-HISTORY_KEYS = {
-    "chief-complaint", "symptom-history", "triggers", "daily-impact",
-    "exposure-history", "associated-symptoms",
-}
+HISTORY_KEYS = ("complaint", "courses", "triggers", "impacts", "exposures", "associated")
+
+
+def answers(history, topic):
+    return tuple(entry["answer"] for entry in history[topic])
 
 
 class PulmonologyHistoryTest(unittest.TestCase):
@@ -19,15 +20,26 @@ class PulmonologyHistoryTest(unittest.TestCase):
             with self.subTest(diagnosis=diagnosis):
                 cases = generate_histories(diagnosis, 100, seed=12)
                 self.assertEqual(len(cases), 100)
-                self.assertEqual(len({tuple(sorted(history.items())) for _, history in cases}), 100)
+                unique = {tuple(answers(history, topic) for topic in HISTORY_KEYS) for _, history in cases}
+                self.assertEqual(len(unique), 100)
                 for age, history in cases:
-                    self.assertEqual(history.keys(), HISTORY_KEYS)
-                    self.assertTrue(all(value.strip() for value in history.values()))
+                    self.assertEqual(tuple(history), HISTORY_KEYS)
+                    for field in HISTORY_KEYS:
+                        texts = answers(history, field)
+                        self.assertTrue(all(value.strip() for value in texts))
+                        self.assertGreaterEqual(len(set(texts)), 2)
+                        self.assertEqual(history[field], history_answers(field, texts))
                     self.assertGreaterEqual(age, minimum_ages.get(diagnosis, 18))
                     self.assertLessEqual(age, 60)
                 for field in HISTORY_KEYS:
-                    values = {history[field] for _, history in cases}
+                    values = {answers(history, field) for _, history in cases}
                     self.assertGreaterEqual(len(values), 3, field)
+
+    def test_answer_ids_follow_category_and_position(self):
+        self.assertEqual(history_answers("courses", ("First sentence.", "Next sentence.")), [
+            {"id": "courses-1", "answer": "First sentence."},
+            {"id": "courses-2", "answer": "Next sentence."},
+        ])
 
     def test_seed_controls_sampling(self):
         cases = generate_histories("asthma", 10, seed=6)
@@ -39,29 +51,28 @@ class PulmonologyHistoryTest(unittest.TestCase):
         for diagnosis in DIAGNOSES:
             with self.subTest(diagnosis=diagnosis):
                 cases = generate_histories(diagnosis, 5, seed=12)
-                self.assertGreaterEqual(len({history["chief-complaint"] for _, history in cases}), 3)
+                self.assertGreaterEqual(len({answers(history, "complaint")[0] for _, history in cases}), 3)
 
     def test_each_presentation_has_varied_detailed_interview_answers(self):
         for diagnosis in DIAGNOSES:
             by_complaint = defaultdict(list)
             for _, history in generate_histories(diagnosis, 240, seed=12):
-                by_complaint[history["chief-complaint"]].append(history)
+                by_complaint[answers(history, "complaint")[0]].append(history)
 
             for complaint, histories in by_complaint.items():
                 with self.subTest(diagnosis=diagnosis, complaint=complaint):
                     for field, minimum_choices, minimum_words in (
-                        ("symptom-history", 8, 25),
+                        ("courses", 8, 25),
                         ("triggers", 9, 15),
-                        ("daily-impact", 9, 15),
-                        ("exposure-history", 3, 9),
-                        ("associated-symptoms", 3, 9),
+                        ("impacts", 9, 15),
+                        ("exposures", 3, 9),
+                        ("associated", 3, 9),
                     ):
-                        values = {history[field] for history in histories}
+                        values = {answers(history, field) for history in histories}
                         self.assertGreaterEqual(len(values), minimum_choices, field)
                         for value in values:
-                            self.assertGreaterEqual(len(value.split()), minimum_words, field)
-                            answers = re.split(r"(?<=[.!?])\s+", value.strip())
-                            self.assertGreaterEqual(len(set(answers)), 2, (field, value))
+                            self.assertGreaterEqual(len(" ".join(value).split()), minimum_words, field)
+                            self.assertGreaterEqual(len(set(value)), 2, (field, value))
 
     def test_patient_history_avoids_diagnosis_and_workup_vocabulary(self):
         spoilers = re.compile(
@@ -72,13 +83,13 @@ class PulmonologyHistoryTest(unittest.TestCase):
         for diagnosis in DIAGNOSES:
             with self.subTest(diagnosis=diagnosis):
                 for _, history in generate_histories(diagnosis, 100, seed=12):
-                    self.assertNotRegex(" ".join(history.values()), spoilers)
+                    self.assertNotRegex(" ".join(text for topic in HISTORY_KEYS for text in answers(history, topic)), spoilers)
 
     def test_chief_complaints_and_triggers_overlap_across_labels(self):
         cases = {diagnosis: generate_histories(diagnosis, 100, seed=12) for diagnosis in DIAGNOSES}
-        for field in ("chief-complaint", "triggers"):
+        for field in ("complaint", "triggers"):
             values = {
-                diagnosis: {history[field] for _, history in histories}
+                diagnosis: {answers(history, field)[0] for _, history in histories}
                 for diagnosis, histories in cases.items()
             }
             for diagnosis in DIAGNOSES:
@@ -91,7 +102,7 @@ class PulmonologyHistoryTest(unittest.TestCase):
         for diagnosis in DIAGNOSES:
             with self.subTest(diagnosis=diagnosis):
                 for age, history in generate_histories(diagnosis, 100, seed=12):
-                    exposure = history["exposure-history"]
+                    exposure = " ".join(answers(history, "exposures"))
                     duration = re.search(r"for (\d+) years", exposure)
                     quit_time = re.search(r"quit (\d+) years ago", exposure)
                     if duration:

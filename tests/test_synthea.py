@@ -8,21 +8,24 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
-from pulmonology_ds_creation.pulmonology_context import HARD_CONTEXT_FIELDS, generate_hard_context
+from pulmonology_ds_creation.pulmonology_context import generate_hard_context
 from pulmonology_ds_creation.pulmonology_evidence import PANEL_FIELDS, clinical_observations
-from pulmonology_ds_creation.pulmonology_modules import build_inputs
+from pulmonology_ds_creation.pulmonology_history import history_answers
+from pulmonology_ds_creation.pulmonology_modules import HARD_CONTEXT_CODES, build_inputs, encode_interview_answers
 from pulmonology_ds_creation.synthea import export_cases
 
 
 HISTORY = {
-    "chief-complaint": "My chest feels tight when I run.",
-    "symptom-history": "I have had episodes of wheezing this month. They settle after I rest.",
-    "triggers": "Running makes it worse. It happens sooner if the air is cold.",
-    "daily-impact": "I stop and rest when walking uphill. I can keep going once I catch my breath.",
-    "exposure-history": "I have never smoked. Nobody smokes inside my home.",
-    "associated-symptoms": "I also have a dry cough. I do not bring up any phlegm.",
+    topic: history_answers(topic, texts)
+    for topic, texts in {
+        "complaint": ("My chest feels tight when I run.", "I get winded when I try to run."),
+        "courses": ("I have had episodes of wheezing this month.", "They settle after I rest."),
+        "triggers": ("Running makes it worse.", "It happens sooner if the air is cold."),
+        "impacts": ("I stop and rest when walking uphill.", "I can keep going once I catch my breath."),
+        "exposures": ("I have never smoked.", "Nobody smokes inside my home."),
+        "associated": ("I also have a dry cough.", "I do not bring up any phlegm."),
+    }.items()
 }
-HARD_TOPICS = ("symptom-history", "triggers", "daily-impact", "exposure-history", "associated-symptoms")
 
 
 class PulmonologyExportTest(unittest.TestCase):
@@ -43,13 +46,13 @@ class PulmonologyExportTest(unittest.TestCase):
             ("2026-05-12T10:35:00Z", "p1", "e1", "127783003", "Spirometry"),
         ]
         self.observations = [
-            ("2026-05-12T10:30:00Z", "p1", "e1", code, value, "")
+            ("2026-05-12T10:30:00Z", "p1", "e1", code, encode_interview_answers(value), "")
             for code, value in HISTORY.items()
         ]
-        self.hard_answers = generate_hard_context(HISTORY, seed=3)
+        self.hard_answers = generate_hard_context("asthma", HISTORY, seed=3)
         self.observations.extend(
-            ("2026-05-12T10:30:00Z", "p1", "e1", code, value, "")
-            for code, value in self.hard_answers.items()
+            ("2026-05-12T10:30:00Z", "p1", "e1", code, encode_interview_answers(self.hard_answers[topic]), "")
+            for code, topic in HARD_CONTEXT_CODES.items()
         )
         self.observations.append(("2026-05-12T10:34:00Z", "p1", "e1", "2345-7", "112", "mg/dL"))
 
@@ -85,64 +88,88 @@ class PulmonologyExportTest(unittest.TestCase):
             "id": "p1",
             "age": 37,
             "gender": "F",
-            "history": {code.replace("-", "_"): value for code, value in HISTORY.items()},
+            "history": HISTORY,
         }])
-        self.assertNotIn("hard_only_answers", assessments[0])
-        self.assertEqual(len(context), 1)
-        self.assertEqual(context[0]["id"], "p1")
-        self.assertEqual(context[0]["answers"], {
-            topic.replace("-", "_"): [self.hard_answers[f"hard-context-{topic}-{index}"]
-                                      for index in range(1, 5)]
-            for topic in HARD_TOPICS
-        })
-        self.assertEqual(context[0]["clarifications"].keys(), context[0]["answers"].keys())
+        self.assertNotIn("hard_answers", assessments[0])
+        self.assertEqual(context, [{"id": "p1", "hard_answers": self.hard_answers}])
+
+    def test_each_category_has_unique_easy_ids_and_exactly_one_hard_reply_per_id(self):
+        patients, _, context = self.export()
+        history = patients[0]["history"]
+        paired = context[0].get("hard_answers")
+        self.assertEqual(set(history), {"complaint", "courses", "triggers", "impacts", "exposures", "associated"})
+        self.assertEqual(history.keys(), paired.keys())
+        for topic, entries in history.items():
+            ids = [entry["id"] for entry in entries]
+            self.assertGreaterEqual(len(set(ids)), 2)
+            self.assertEqual(ids, [reply["history_answer_id"] for reply in paired[topic]])
+
+    def test_pair_references_survive_reordered_replies(self):
+        reordered = list(reversed(self.hard_answers["triggers"]))
+        self.observations = [
+            (recorded, patient, visit, code, encode_interview_answers(reordered), units)
+            if code == "hard-context-triggers" else (recorded, patient, visit, code, value, units)
+            for recorded, patient, visit, code, value, units in self.observations
+        ]
+        _, _, context = self.export()
+        self.assertEqual(context[0]["hard_answers"]["triggers"], reordered)
 
     def test_interview_punctuation_survives_synthea_csv(self):
-        story = "After a cold, I wheezed again. It eased when I rested."
+        story = history_answers("courses", ('After a cold, I heard a “whistle”.', 'It eased when I rested.'))
         with patch("pulmonology_ds_creation.pulmonology_modules.generate_histories",
-                   return_value=[(37, {**HISTORY, "symptom-history": story})]):
+                   return_value=[(37, {**HISTORY, "courses": story})]):
             module, _ = build_inputs("asthma", 1, 42, date(2026, 11, 28))
         observation_values = {
             code: module["states"][f"Case_0_Set_{code}"]["value"].replace(",", " ")
-            for code in (*HARD_CONTEXT_FIELDS, "symptom-history")
+            for code in (*HARD_CONTEXT_CODES, "courses")
         }
         self.observations = [
             (recorded, patient, visit, code, observation_values.get(code, value), units)
             for recorded, patient, visit, code, value, units in self.observations
         ]
         patients, _, _ = self.export()
-        self.assertEqual(patients[0]["history"]["symptom_history"], story)
+        self.assertEqual(patients[0]["history"]["courses"], story)
 
-    def test_case_topic_shares_follow_ups_but_loads_context_only_in_hard_mode(self):
+    def test_case_shares_history_but_loads_hard_answers_only_in_hard_mode(self):
         patients, _, context = self.export()
         for filename, cases in (("patients.json", patients), ("hard_context.json", context)):
             (self.csv_dir / filename).write_text(json.dumps({"cases": cases}), encoding="utf-8")
-        command = [
+        whole_case = [
             sys.executable, "-B", "-m", "pulmonology_ds_creation", "case", "--patient", "p1",
-            "--topic", "symptom_history", "--data-dir", str(self.csv_dir),
+            "--data-dir", str(self.csv_dir),
         ]
+        hard_case = json.loads(subprocess.check_output([*whole_case, "--difficulty", "hard"], text=True))
+        self.assertEqual(hard_case, {**patients[0], "hard_answers": self.hard_answers})
+        command = [*whole_case, "--topic", "courses"]
         easy = json.loads(subprocess.check_output(command, text=True))
         hard = json.loads(subprocess.check_output([*command, "--difficulty", "hard"], text=True))
-        self.assertEqual(easy, {
-            "topic": "symptom_history",
-            "answer": "I have had episodes of wheezing this month.",
-            "follow_up_answers": ["They settle after I rest."],
-        })
-        replies = hard.pop("hard_only_answers")
-        self.assertEqual(replies, context[0]["answers"]["symptom_history"])
-        clarifications = hard.pop("hard_only_clarifications")
-        self.assertEqual([entry["reply"] for entry in clarifications], replies)
-        for entry in clarifications:
-            self.assertTrue(entry["question"].endswith("?"))
-            self.assertIn(entry["answer"], HISTORY["symptom-history"])
+        self.assertEqual(easy, {"topic": "courses", "history": {"courses": HISTORY["courses"]}})
+        self.assertEqual(hard.pop("hard_answers"), {"courses": self.hard_answers["courses"]})
         self.assertEqual(easy, hard)
+        old_topic = json.loads(subprocess.check_output([*whole_case, "--topic", "symptom_history"], text=True))
+        self.assertEqual(old_topic, easy)
         (self.csv_dir / "hard_context.json").write_text("invalid JSON", encoding="utf-8")
         self.assertEqual(json.loads(subprocess.check_output(command, text=True)), easy)
+
+    def test_previous_cohort_topic_keeps_legacy_interview_format(self):
+        patient = {"id": "p1", "history": {"symptom_history": "I cough at night. It started three weeks ago."}}
+        context = {"id": "p1", "answers": {"symptom_history": ["I thought it was my routine."]}}
+        for filename, case in (("patients.json", patient), ("hard_context.json", context)):
+            (self.csv_dir / filename).write_text(json.dumps({"cases": [case]}), encoding="utf-8")
+        command = [
+            sys.executable, "-B", "-m", "pulmonology_ds_creation", "case", "--patient", "p1",
+            "--topic", "courses", "--data-dir", str(self.csv_dir), "--difficulty", "hard",
+        ]
+        self.assertEqual(json.loads(subprocess.check_output(command, text=True)), {
+            "topic": "symptom_history", "answer": "I cough at night.",
+            "follow_up_answers": ["It started three weeks ago."],
+            "hard_only_answers": ["I thought it was my routine."],
+        })
 
     def test_hard_context_requires_the_same_encounter(self):
         self.observations = [
             ("2026-04-12T10:30:00Z", "p1", "e2", code, value, units)
-            if code == "hard-context-triggers-1" else (recorded, patient, visit, code, value, units)
+            if code == "hard-context-triggers" else (recorded, patient, visit, code, value, units)
             for recorded, patient, visit, code, value, units in self.observations
         ]
         with self.assertRaisesRegex(ValueError, "required interview and chart field"):
@@ -150,21 +177,25 @@ class PulmonologyExportTest(unittest.TestCase):
 
     def test_export_rejects_a_topic_with_only_one_accurate_answer(self):
         self.observations = [
-            (recorded, patient, visit, code, "I have never smoked.", units)
-            if code == "exposure-history" else (recorded, patient, visit, code, value, units)
+            (recorded, patient, visit, code, encode_interview_answers(HISTORY["complaint"][:1]), units)
+            if code == "complaint" else (recorded, patient, visit, code, value, units)
             for recorded, patient, visit, code, value, units in self.observations
         ]
-        with self.assertRaisesRegex(ValueError, "exposure.history.*at least two"):
+        with self.assertRaisesRegex(ValueError, "complaint.*at least two"):
             self.export()
 
-    def test_export_rejects_a_hard_reply_without_an_accurate_clarification(self):
-        self.observations = [
-            (recorded, patient, visit, code, "I always write with a blue pen.", units)
-            if code == "hard-context-triggers-1" else (recorded, patient, visit, code, value, units)
-            for recorded, patient, visit, code, value, units in self.observations
-        ]
-        with self.assertRaisesRegex(ValueError, "triggers.*clarification"):
-            self.export()
+    def test_export_rejects_missing_duplicate_or_cross_category_hard_references(self):
+        initial_observations = self.observations.copy()
+        first, second = self.hard_answers["triggers"]
+        for incorrect_id in ("triggers-3", first["history_answer_id"], "courses-2"):
+            with self.subTest(incorrect_id=incorrect_id):
+                replacement = encode_interview_answers([first, {**second, "history_answer_id": incorrect_id}])
+                self.observations = [
+                    (recorded, patient, visit, code, replacement if code == "hard-context-triggers" else value, units)
+                    for recorded, patient, visit, code, value, units in initial_observations
+                ]
+                with self.assertRaisesRegex(ValueError, "triggers.*accurate answer ID"):
+                    self.export()
 
     def test_assessment_contains_target_diagnosis_and_complete_panel(self):
         _, assessments, _ = self.export(changes={
@@ -192,11 +223,11 @@ class PulmonologyExportTest(unittest.TestCase):
 
     def test_history_requires_the_qualifying_patient_and_encounter(self):
         self.observations = [
-            row for row in self.observations if row[3] != "chief-complaint"
+            row for row in self.observations if row[3] != "complaint"
         ]
         self.observations.extend([
-            ("2026-04-12T10:30:00Z", "p1", "e2", "chief-complaint", "Earlier chest tightness.", ""),
-            ("2026-05-12T10:30:00Z", "p2", "e1", "chief-complaint", "Other patient's wheeze.", ""),
+            ("2026-04-12T10:30:00Z", "p1", "e2", "complaint", encode_interview_answers(HISTORY["complaint"]), ""),
+            ("2026-05-12T10:30:00Z", "p2", "e1", "complaint", encode_interview_answers(HISTORY["complaint"]), ""),
         ])
 
         with self.assertRaises(ValueError):

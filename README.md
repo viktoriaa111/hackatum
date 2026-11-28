@@ -17,26 +17,61 @@ npm run dev
 Run from the repository root with Python 3.9 or later and Java 17 or later. Place the official `synthea-with-dependencies.jar` in `pulmonology_ds_creation/`. [Synthea setup and download](https://github.com/synthetichealth/synthea/wiki/Basic-Setup-and-Running)
 
 ```powershell
-python -m pulmonology_ds_creation generate 10
+python -m pulmonology_ds_creation generate 1
 ```
 
-The number is the patient count **per disease**. This example creates 50 cases. Each completed run publishes to a new `data/pulmonology-run-*` directory. Use `--seed` to vary the reproducible sample. Use `--data-dir` for a named output location, `--jar` for a JAR elsewhere, or `--java` for a specific Java installation.
+The number is the patient count **per disease**. This command creates five cases and prints a table of patient IDs, ages, and genders.
+
+By default, a successful run writes or replaces `data/patients.json`, `data/assessment.json`, and `data/hard_context.json`. Use `--data-dir` to choose a different output directory, `--seed` to vary the reproducible sample, `--jar` for a JAR elsewhere, or `--java` for a specific Java installation.
 
 ## Inspect the dataset
 
 ```powershell
 python -m pulmonology_ds_creation cohort
 python -m pulmonology_ds_creation case --patient PATIENT_ID
-python -m pulmonology_ds_creation case --patient PATIENT_ID --topic symptom_history
-python -m pulmonology_ds_creation case --patient PATIENT_ID --topic symptom_history --difficulty hard
+python -m pulmonology_ds_creation case --patient PATIENT_ID --topic courses
+python -m pulmonology_ds_creation case --patient PATIENT_ID --topic courses --difficulty hard
 python -m pulmonology_ds_creation case --patient PATIENT_ID --view chart
 python -m pulmonology_ds_creation case --patient PATIENT_ID --test spirometry
 python -m pulmonology_ds_creation case --patient PATIENT_ID --view assessment
 ```
 
-Copy an ID from `cohort`. The commands open the latest completed timestamped run by default. Pass `--data-dir` to inspect a named output folder. Use `--topic` to read the opening answer and clinical follow-up answers for one interview topic. New cases have at least two accurate answers in each of `symptom_history`, `triggers`, `daily_impact`, `exposure_history`, and `associated_symptoms`.
+Copy a patient ID from the generation table or `cohort`. Both inspection commands look in `data/` first. Pass `--data-dir` to inspect another directory, such as an earlier `data/pulmonology-run-*` folder. Use `--topic` to filter to one interview category. Older topic names such as `symptom_history` still work as aliases. Generate a fresh cohort for the structured answer pairs.
 
-The base interview history is saved in `patients.json` and is available in both modes. New runs also write `hard_context.json` with four Hard-only replies per topic. These model how a patient might answer with a vague recollection, everyday explanation, or personal guess and leave out the clinical detail. Use `--difficulty hard` to inspect `hard_only_answers` and `hard_only_clarifications`. Each clarification pairs a reply with a question and an accurate answer copied from the same patient's shared history. Generate a fresh cohort to use the expanded histories and clarification pairs.
+### Interview record format
+
+Each case in `patients.json` has a `history` object with `complaint`, `courses`, `triggers`, `impacts`, `exposures`, and `associated`. Each category contains at least two truthful answers with IDs scoped to that patient.
+
+`hard_context.json` stores `hard_answers` under the same six categories. Join it to `patients.json` by patient ID, or use `case --difficulty hard` to see both together. Each Hard reply points to one distinct truthful answer in the same category via `history_answer_id` and has a `follow_up_question` that can recover that fact. Easy mode reads the truthful history. Hard replies can offer an everyday explanation or omit the detail the student needs.
+
+The excerpt shows `courses` for one illustrative patient.
+
+```json
+{
+  "history": {
+    "courses": [
+      { "id": "courses-1", "answer": "The first spell was about 3 months ago." },
+      { "id": "courses-2", "answer": "I was several minutes into a brisk walk when my chest felt tight." }
+    ]
+  },
+  "hard_answers": {
+    "courses": [
+      {
+        "answer": "The date on the appointment reminder is the one I remember.",
+        "history_answer_id": "courses-1",
+        "follow_up_question": "When did you first feel the chest tightness?"
+      },
+      {
+        "answer": "I think I was mostly worried about running late.",
+        "history_answer_id": "courses-2",
+        "follow_up_question": "What were you doing just before your chest felt tight?"
+      }
+    ]
+  }
+}
+```
+
+A future LLM can vary the phrasing while keeping the facts and answer IDs fixed. The generator runs locally with Python and Synthea.
 
 The chart and answer key are saved in `assessment.json`. Use `--test` to reveal a single requested finding, such as `chest_ct` or `lung_pathology`. The web demo currently uses its scripted case.
 
@@ -52,7 +87,7 @@ Raw sample matches identify candidate records. The teaching generator uses custo
 
 ## How the cases are built
 
-The generator samples distinct histories from compatible choices for symptoms, timing, triggers, exposures, and impact on daily life. Cough, breathlessness, and triggers can appear across diagnoses. The diagnostic reasoning comes from combining the history and requested test results. Each selected history is assigned to one patient in a separate custom Synthea run per disease. Synthea emits the history and chart observations, and the exporter checks the patient, encounter, panel completeness, and history uniqueness.
+Each disease has its own answer bank under `pulmonology_ds_creation/history_banks/`. The generator samples distinct histories from compatible choices for symptoms, timing, triggers, exposures, and impact on daily life. The banks share phrasing where symptoms such as cough and breathlessness can occur across diagnoses. The diagnostic reasoning comes from combining the history and requested test results. Each selected history is assigned to one patient in a separate custom Synthea run per disease. Synthea emits the history and chart observations, and the exporter checks the patient, encounter, panel completeness, history uniqueness, and Hard answer links.
 
 | Diagnosis | History emphasizes | Findings that may differ from the comparison range |
 | --- | --- | --- |
@@ -73,7 +108,7 @@ The uncomplicated bronchitis cases use vital signs and lung exams to make pneumo
 1. Out of scope: Personalized learning goals
 Add a “Learning goals” tab that collects missed interview details and suggested topics to review after each examination. Students can mark items as completed and use them to guide future practice.
 2. Hints when stuck: Offer a small prompt, such as “What else would you ask about the patient’s breathing?”
-3. Voice conversations: Let students speak with the virtual patient to practice a more natural consultation.
+3. Integrated patient speech: Connect the standalone typed-input voice diagnostic to the interview UI and approved patient facts. Student microphone input is not required.
 4. Examination history: Save previous cases, feedback, and learning goals so students can revisit them.
 
 ## Voice diagnostic and offline checks

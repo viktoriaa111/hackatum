@@ -6,19 +6,20 @@ import hashlib
 import json
 import os
 import random
-import re
 import shutil
 import subprocess
 import sys
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
-from .pulmonology_context import HARD_CONTEXT_FIELDS, clarification_for
 from .pulmonology_evidence import PANEL_FIELDS, checked_clinical_results
-from .pulmonology_history import HISTORY_FIELDS
-from .pulmonology_modules import CSV_COMMA_PLACEHOLDER, DIAGNOSIS_CODES, SPIROMETRY_PROCEDURE, build_inputs
+from .pulmonology_history import HISTORY_FIELDS, history_answers, split_history_answers
+from .pulmonology_modules import (
+    DIAGNOSIS_CODES, HARD_CONTEXT_CODES, SPIROMETRY_PROCEDURE, build_inputs, decode_interview_answers,
+)
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -28,8 +29,17 @@ REFERENCE_DATE = date(2026, 11, 28)
 CODE_FAMILIES = {
     code: diagnosis for diagnosis, codes in DIAGNOSIS_CODES.items() for code in codes
 }
-HISTORY_CODES = tuple(HISTORY_FIELDS)
+LEGACY_TOPIC_KEYS = {
+    "complaint": "chief_complaint",
+    "courses": "symptom_history",
+    "triggers": "triggers",
+    "impacts": "daily_impact",
+    "exposures": "exposure_history",
+    "associated": "associated_symptoms",
+}
+TOPIC_ALIASES = {old: topic for topic, old in LEGACY_TOPIC_KEYS.items() if old != topic}
 SOURCE_TABLES = ("patients", "encounters", "conditions", "observations", "procedures")
+DATASET_FILES = ("patients.json", "assessment.json", "hard_context.json")
 
 
 def read_rows(csv_dir, table):
@@ -61,8 +71,34 @@ def filter_sample(csv_dir):
     return records
 
 
-def split_history_answers(history):
-    return re.split(r"(?<=[.!?])\s+", history.strip())
+def check_answer_pairs(patient_id, topic, history, hard):
+    if (
+        not isinstance(history, list) or len(history) < 2
+        or any(not isinstance(entry, dict) or not isinstance(entry.get("answer"), str)
+               or not entry["answer"].strip() for entry in history)
+    ):
+        raise ValueError(f"{patient_id} {topic} needs at least two accurate answers")
+    texts = [entry["answer"] for entry in history]
+    accurate_texts = {answer.strip().casefold() for answer in texts}
+    expected_ids = {entry["id"] for entry in history_answers(topic, texts)}
+    if (
+        len(accurate_texts) != len(history)
+        or any(entry.keys() != {"id", "answer"} or not isinstance(entry["id"], str) for entry in history)
+        or {entry["id"] for entry in history} != expected_ids
+    ):
+        raise ValueError(f"{patient_id} {topic} needs distinct accurate answers with stable IDs")
+
+    fields = {"answer", "history_answer_id", "follow_up_question"}
+    if (
+        not isinstance(hard, list) or len(hard) != len(history)
+        or any(not isinstance(entry, dict) or entry.keys() != fields
+               or not all(isinstance(value, str) and value.strip() for value in entry.values()) for entry in hard)
+        or {entry["history_answer_id"] for entry in hard} != expected_ids
+    ):
+        raise ValueError(f"{patient_id} {topic} needs one Hard reply for each accurate answer ID")
+    hard_texts = {entry["answer"].strip().casefold() for entry in hard}
+    if len(hard_texts) != len(hard) or hard_texts & accurate_texts:
+        raise ValueError(f"{patient_id} {topic} needs distinct Hard replies")
 
 
 def export_cases(csv_dir, diagnosis, expected_count):
@@ -89,7 +125,7 @@ def export_cases(csv_dir, diagnosis, expected_count):
         for row in read_rows(csv_dir, "procedures")
         if row["code"] == SPIROMETRY_PROCEDURE
     }
-    required_codes = PANEL_FIELDS.keys() | set(HISTORY_CODES) | HARD_CONTEXT_FIELDS.keys()
+    required_codes = PANEL_FIELDS.keys() | HISTORY_FIELDS.keys() | HARD_CONTEXT_CODES.keys()
     observation_rows = defaultdict(list)
     for row in read_rows(csv_dir, "observations"):
         if row["code"] in required_codes:
@@ -120,19 +156,19 @@ def export_cases(csv_dir, diagnosis, expected_count):
         if age < 18:
             raise ValueError(f"{patient_id} is younger than 18 at the diagnosis visit")
 
-        history = {
-            code: by_code[code]["value"].replace(CSV_COMMA_PLACEHOLDER, ",")
-            for code in HISTORY_CODES
+        history = {topic: decode_interview_answers(by_code[topic]["value"]) for topic in HISTORY_FIELDS}
+        hard_answers = {
+            topic: decode_interview_answers(by_code[code]["value"])
+            for code, topic in HARD_CONTEXT_CODES.items()
         }
-        for topic, value in history.items():
-            if topic != "chief-complaint" and len(set(split_history_answers(value))) < 2:
-                raise ValueError(f"{patient_id} {topic} needs at least two accurate answers")
+        for topic in history:
+            check_answer_pairs(patient_id, topic, history[topic], hard_answers[topic])
 
         interviews.append({
             "id": patient_id,
             "age": age,
             "gender": patient["gender"],
-            "history": {topic.replace("-", "_"): value for topic, value in history.items()},
+            "history": history,
         })
         assessments.append({
             "id": patient_id,
@@ -142,23 +178,8 @@ def export_cases(csv_dir, diagnosis, expected_count):
                 by_code, diagnosis, condition["code"]
             ),
         })
-        context_answers = defaultdict(list)
-        clarifications = defaultdict(list)
-        for code, (topic, _) in HARD_CONTEXT_FIELDS.items():
-            key = topic.replace("-", "_")
-            value = by_code[code]["value"].replace(CSV_COMMA_PLACEHOLDER, ",")
-            try:
-                clarification = clarification_for(topic, value, history[topic])
-            except ValueError as error:
-                raise ValueError(f"{patient_id} {topic} needs an accurate clarification: {error}") from error
-            context_answers[key].append(value)
-            clarifications[key].append({"reply": value, **clarification})
-        hard_context.append({
-            "id": patient_id,
-            "answers": dict(context_answers),
-            "clarifications": dict(clarifications),
-        })
-    if len({tuple(patient["history"].values()) for patient in interviews}) != expected_count:
+        hard_context.append({"id": patient_id, "hard_answers": hard_answers})
+    if len({json.dumps(patient["history"], sort_keys=True) for patient in interviews}) != expected_count:
         raise ValueError(f"Synthea exported duplicate interview histories for {diagnosis}")
     return interviews, assessments, hard_context
 
@@ -179,9 +200,45 @@ def java_executable():
     raise ValueError("Java 17 or later is required. Set JAVA_HOME or pass --java.")
 
 
+def publish_dataset(published, data_dir):
+    backup = data_dir / ".pulmonology-publish"
+    try:
+        backup.mkdir()
+    except FileExistsError as error:
+        raise ValueError(f"A dataset update already holds {backup}") from error
+
+    replaced = []
+    cleanup = True
+    try:
+        for name in DATASET_FILES:
+            target = data_dir / name
+            if target.is_symlink() or (target.exists() and not target.is_file()):
+                raise ValueError(f"{target} must be a regular file to replace it")
+            if target.is_file():
+                shutil.copyfile(target, backup / name)
+        for name in DATASET_FILES:
+            (published / name).replace(data_dir / name)
+            replaced.append(name)
+    except (OSError, ValueError, KeyboardInterrupt):
+        try:
+            for name in reversed(replaced):
+                old_file = backup / name
+                if old_file.is_file():
+                    old_file.replace(data_dir / name)
+                else:
+                    (data_dir / name).unlink()
+        except OSError as error:
+            cleanup = False
+            raise OSError(f"Dataset restoration failed. Previous files are in {backup}") from error
+        raise
+    finally:
+        if cleanup:
+            for name in DATASET_FILES:
+                (backup / name).unlink(missing_ok=True)
+            backup.rmdir()
+
+
 def generate_cases(data_dir, jar_path, java, count, seed):
-    if data_dir.exists():
-        raise ValueError(f"{data_dir} already exists. Choose a new --data-dir for a fresh run.")
     if not jar_path.is_file():
         raise ValueError(f"Synthea JAR not found at {jar_path}. Pass its location with --jar.")
     seeds = {diagnosis: seed + index for index, diagnosis in enumerate(DIAGNOSIS_CODES)}
@@ -195,8 +252,8 @@ def generate_cases(data_dir, jar_path, java, count, seed):
         for block in iter(lambda: jar_file.read(1024 * 1024), b""):
             jar_hasher.update(block)
 
-    data_dir.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(prefix=".pulmonology-", dir=data_dir.parent) as temporary:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".pulmonology-", dir=data_dir) as temporary:
         staging = Path(temporary)
         interviews, assessments, hard_context = [], [], []
         module_hashes = {}
@@ -245,6 +302,8 @@ def generate_cases(data_dir, jar_path, java, count, seed):
         random.Random(seed).shuffle(interviews)
         metadata = {
             "engine": "Synthea",
+            "interview_schema_version": 2,
+            "run_id": uuid4().hex,
             "jar_sha256": jar_hasher.hexdigest(),
             "reference_date": REFERENCE_DATE.isoformat(),
             "patients_per_disease": count,
@@ -253,33 +312,55 @@ def generate_cases(data_dir, jar_path, java, count, seed):
         }
         published = staging / "dataset"
         published.mkdir()
-        for name, cases in (
-            ("patients", interviews), ("assessment", assessments), ("hard_context", hard_context)
-        ):
-            (published / f"{name}.json").write_text(
+        for name, cases in zip(DATASET_FILES, (interviews, assessments, hard_context)):
+            (published / name).write_text(
                 json.dumps({"generation": metadata, "cases": cases}, indent=2) + "\n",
                 encoding="utf-8",
             )
-        published.rename(data_dir)
+        publish_dataset(published, data_dir)
     print(f"Saved {len(interviews)} verified cases in {data_dir}")
+    return interviews
+
+
+def load_dataset(data_dir, filename):
+    with (data_dir / filename).open(encoding="utf-8") as source:
+        return json.load(source)
 
 
 def load_cases(data_dir, filename):
-    with (data_dir / filename).open(encoding="utf-8") as source:
-        return json.load(source)["cases"]
+    return load_dataset(data_dir, filename)["cases"]
 
 
-def interview_view(patient, data_dir, difficulty, topic):
+def interview_view(patient, data_dir, difficulty, topic, *, generation=None):
     context = {}
     if difficulty == "hard" and (data_dir / "hard_context.json").is_file():
+        hard_dataset = load_dataset(data_dir, "hard_context.json")
+        if generation is not None and generation.get("run_id") != hard_dataset.get("generation", {}).get("run_id"):
+            raise ValueError("The patient history and Hard replies belong to different runs. Try reading the case again.")
         context = next(
-            (row for row in load_cases(data_dir, "hard_context.json")
-             if row["id"] == patient["id"]),
+            (row for row in hard_dataset["cases"] if row["id"] == patient["id"]),
             {},
         )
+
+    topic = TOPIC_ALIASES.get(topic, topic)
+    history = patient["history"]
+    if "complaint" in history:
+        selected = tuple(history) if topic is None else (topic,)
+        result = patient.copy() if topic is None else {"topic": topic, "history": {topic: history[topic]}}
+        if "hard_answers" in context:
+            paired = context["hard_answers"]
+            if not isinstance(paired, dict) or paired.keys() != history.keys():
+                raise ValueError(f"{patient['id']} needs Hard replies for all history categories")
+            for key in selected:
+                check_answer_pairs(patient["id"], key, history[key], paired[key])
+            result["hard_answers"] = {key: paired[key] for key in selected}
+        return result
+
+    # Published cohorts using the old sentence and clarification format remain readable.
+    topic = LEGACY_TOPIC_KEYS.get(topic)
     result = patient.copy()
     if topic is not None:
-        answer, *follow_ups = split_history_answers(patient["history"][topic])
+        answer, *follow_ups = split_history_answers(history[topic])
         result = {"topic": topic, "answer": answer, "follow_up_answers": follow_ups}
     for key, field in (("answers", "hard_only_answers"), ("clarifications", "hard_only_clarifications")):
         values = context.get(key, {})
@@ -290,11 +371,22 @@ def interview_view(patient, data_dir, difficulty, topic):
 
 
 def latest_cohort():
+    if all((DATA_ROOT / name).is_file() for name in DATASET_FILES):
+        return DATA_ROOT
     runs = sorted(DATA_ROOT.glob("pulmonology-run-*"), reverse=True)
+    older_default = DATA_ROOT / "pulmonology-expanded"
     return next(
-        (run for run in runs if all((run / name).is_file() for name in ("patients.json", "assessment.json"))),
-        DATA_ROOT / "pulmonology-expanded",
+        (run for run in [*runs, older_default] if all((run / name).is_file() for name in DATASET_FILES[:2])),
+        DATA_ROOT,
     )
+
+
+def print_cohort_table(patients):
+    id_width = max(len(patient["id"]) for patient in patients)
+    print(f"{'id':<{id_width}}  {'age':>3}  gender")
+    print(f"{'-' * id_width}  ---  ------")
+    for patient in patients:
+        print(f"{patient['id']:<{id_width}}  {patient['age']:>3}  {patient['gender']}")
 
 
 def positive_count(value):
@@ -307,7 +399,7 @@ def positive_count(value):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    generate = commands.add_parser("generate", help="Generate a specified number of patients per disease")
+    generate = commands.add_parser("generate", help="Replace the saved cohort and list the generated patients")
     generate.add_argument("count", type=positive_count, nargs="?", default=5, help="Patients per disease")
     generate.add_argument("--seed", type=int, default=42, help="Seed for a reproducible cohort")
     generate.add_argument("--jar", type=Path, default=JAR_PATH, help="Path to Synthea's official JAR")
@@ -318,12 +410,13 @@ def main():
     case.add_argument("--view", choices=("patient", "chart", "assessment"))
     case.add_argument("--test", help="Show a single chart result, such as spirometry or chest_ct")
     case.add_argument("--difficulty", choices=("easy", "hard"), type=str.lower, default="easy",
-                      help="Hard includes optional nonmedical answers")
-    case.add_argument("--topic", choices=[code.replace("-", "_") for code in HISTORY_CODES],
-                      help="Show a patient answer and follow-ups for one history topic")
+                      help="Hard includes paired misleading replies")
+    case.add_argument("--topic", choices=[*HISTORY_FIELDS, *TOPIC_ALIASES],
+                      help="Show the answers for one history category")
     sample = commands.add_parser("filter", help="Find supported diagnoses in a Synthea CSV sample")
     sample.add_argument("--data-dir", type=Path, required=True, help="Directory with conditions.csv")
-    for command in (generate, cohort, case):
+    generate.add_argument("--data-dir", type=Path, help="Output directory for the three dataset files (default: data)")
+    for command in (cohort, case):
         command.add_argument("--data-dir", type=Path, help="Dataset directory")
     args = parser.parse_args()
     if args.command == "case" and args.test and args.view not in (None, "chart"):
@@ -333,10 +426,9 @@ def main():
 
     try:
         if args.command == "generate":
-            timestamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-            data_dir = args.data_dir or DATA_ROOT / f"pulmonology-run-{timestamp}"
-            generate_cases(data_dir.resolve(), args.jar.resolve(), args.java or java_executable(),
-                           args.count, args.seed)
+            data_dir = (args.data_dir or DATA_ROOT).resolve()
+            patients = generate_cases(data_dir, args.jar.resolve(), args.java or java_executable(), args.count, args.seed)
+            print_cohort_table(patients)
             return 0
         data_dir = (args.data_dir or latest_cohort()).resolve()
         if args.command == "filter":
@@ -347,13 +439,15 @@ def main():
         else:
             view = args.view or ("chart" if args.test else "patient")
             filename = "patients.json" if view == "patient" else "assessment.json"
+            dataset = load_dataset(data_dir, filename)
             result = next(
-                (row for row in load_cases(data_dir, filename) if row["id"] == args.patient), None
+                (row for row in dataset["cases"] if row["id"] == args.patient), None
             )
             if result is None:
                 raise ValueError(f"Patient ID {args.patient!r} was not found in {data_dir}")
             if view == "patient":
-                result = interview_view(result, data_dir, args.difficulty, args.topic)
+                result = interview_view(result, data_dir, args.difficulty, args.topic,
+                                        generation=dataset.get("generation", {}))
             if view == "chart":
                 del result["diagnosis"]
             if args.test:

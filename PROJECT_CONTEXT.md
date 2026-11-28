@@ -28,8 +28,9 @@ This file preserves the product brief, current implementation status, and open d
 
 ## Current repository status
 
-- `python -m pulmonology_ds_creation generate 5` generates five patients each with asthma, COPD, acute bronchitis, cystic fibrosis, or lung cancer. The generator combines compatible interview details and exports a shared clinical panel. The sample filter lists matching diagnoses and encounter IDs from a Synthea CSV export.
-- Each run writes its own directory under `data/pulmonology-run-*`. The five interview topics have at least two truthful answers in both modes. The CLI reads the optional replies only in Hard mode. Each reply has a follow-up question and an accurate answer taken from the same case history. The CLI opens the latest completed timestamped run by default. Local generated cohorts are ignored by Git and can be recreated using the commands in the README.
+- `python -m pulmonology_ds_creation generate 1` generates one patient per disease across asthma, COPD, acute bronchitis, cystic fibrosis, and lung cancer. It combines compatible interview details, exports a shared clinical panel, and prints a patient table. The sample filter lists matching diagnoses and encounter IDs from a Synthea CSV export.
+- Each disease has an answer bank under `pulmonology_ds_creation/history_banks/`. Every new case has at least two truthful answers with patient-scoped IDs in each category (`complaint`, `courses`, `triggers`, `impacts`, `exposures`, and `associated`).
+- By default, a successful run writes or replaces `patients.json`, `assessment.json`, and `hard_context.json` directly under `data/`. The CLI looks there first. Pass `--data-dir` to open an earlier timestamped run or another directory. Hard mode joins `hard_context.json` to `patients.json` by patient ID. Every `hard_answers` entry has a follow-up question and points to one distinct truthful answer in the same category. A future LLM can vary dialogue wording while preserving those facts and links. Local generated cohorts are ignored by Git and can be recreated using the commands in the README.
 - `vip-practice-web/` contains a Next.js/React/TypeScript demo with specialty selection, Easy/Hard interview modes, diagnosis submission, feedback, and a demo profile.
 - Patient replies and diagnosis checks use local keyword matching in `vip-practice-web/lib/patient.ts`. There is no connected LLM, Synthea integration, backend session service, or persistent storage; sessions reset on refresh.
 - Only Pulmonology is selectable, but the current demo case expects stable angina. Specialty/case alignment and reliable assessment remain open work.
@@ -95,3 +96,16 @@ This file preserves the product brief, current implementation status, and open d
   stopping the connection; refresh discards them unless downloaded.
 - Logs include model/profile/voice plus response ID and text/audio usage fields.
 - 13 offline tests pass; no paid profile tests were run by the agent.
+
+## Branch integration
+
+- Merged current main and shared Synthea commit `f930442` into the voice branch.
+  Keep the `pulmonology_ds_creation/` implementation and disease answer banks;
+  removed the superseded duplicate `pulmonology/` package and root CLI.
+- `python -m pulmonology_ds_creation generate 1` creates five patients and writes
+  patients/assessment/hard-context JSON under local `data/`. These files, keys,
+  and voice diagnostic logs stay ignored by Git.
+- Standalone voice code/profile tests are preserved; integrating approved patient
+  facts into dialogue and the main web interview remains separate work.
+- Integration verified: 49 Python tests, 13 mocked voice tests, 3 web tests,
+  frontend typecheck, CLI help, and no merge markers. No paid API calls.
