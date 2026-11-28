@@ -1,7 +1,7 @@
 // Request and response types for the interview API.
-// Mirrors docs/api-contract.md (draft v0.4). Change both files together.
-// The student types; the patient speaks through backend text-to-speech,
-// and the chat reveals the patient's words one by one during playback.
+// Mirrors docs/api-contract.md (draft v0.5). Change both files together.
+// The student types; the backend's text-to-speech reads each patient reply aloud,
+// and the chat reveals the reply's words in step with the audio (timing estimated in the browser).
 
 export type Difficulty = 'easy' | 'hard';
 export type SessionStatus = 'active' | 'ended' | 'assessed';
@@ -10,9 +10,13 @@ export type SessionStatus = 'active' | 'ended' | 'assessed';
 export type PatientInfo = { displayName: string; age: number; sex: 'female' | 'male' };
 
 export type PatientReply = {
-  /** Exactly what the audio says. Shown in the chat word by word during playback. */
+  /** Exactly what the audio says. Revealed word by word during playback, or in full when there is no audio. */
   text: string;
-  /** TTS audio as an absolute or data: URL. null means TTS failed, so the browser speaks `text` itself. */
+  /**
+   * Where to stream the spoken reply (MP3): a same-origin path or an absolute URL. Fetching it starts
+   * the TTS call, so the text never waits for audio. null means this reply is text only
+   * (voice off, no API key, or empty/too-long text).
+   */
   audioUrl: string | null;
 };
 

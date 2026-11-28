@@ -1,7 +1,13 @@
 // POST /sessions/{sessionId}/end — see docs/api-contract.md.
+// Ending the interview also stops any patient audio still being generated and frees it.
 import { respond } from '../../../../../lib/server/demo-backend.ts';
+import { getSpeech } from '../../../../../lib/server/speech-store.ts';
 
 export async function POST(_request: Request, { params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = await params;
-  return respond(api => api.endSession(sessionId));
+  return respond(async api => {
+    const ended = await api.endSession(sessionId);
+    getSpeech().forgetSession(sessionId);
+    return ended;
+  });
 }

@@ -17,10 +17,10 @@ npm run dev
 Run from the repository root with Python 3.9 or later and Java 17 or later. Place the official `synthea-with-dependencies.jar` in `pulmonology_ds_creation/`. [Synthea setup and download](https://github.com/synthetichealth/synthea/wiki/Basic-Setup-and-Running)
 
 ```powershell
-python -m pulmonology_ds_creation generate 1
+python -m pulmonology_ds_creation generate 5
 ```
 
-The number is the patient count **per disease**. This command creates five cases and prints a table of patient IDs, ages, and genders.
+The number is the patient count **per disease**. This command creates 25 cases (five per disease) and prints a table of patient IDs, ages, and genders.
 
 By default, a successful run writes or replaces `data/patients.json`, `data/assessment.json`, and `data/hard_context.json`. Use `--data-dir` to choose a different output directory, `--seed` to vary the reproducible sample, `--jar` for a JAR elsewhere, or `--java` for a specific Java installation.
 
@@ -108,40 +108,19 @@ The uncomplicated bronchitis cases use vital signs and lung exams to make pneumo
 1. Out of scope: Personalized learning goals
 Add a “Learning goals” tab that collects missed interview details and suggested topics to review after each examination. Students can mark items as completed and use them to guide future practice.
 2. Hints when stuck: Offer a small prompt, such as “What else would you ask about the patient’s breathing?”
-3. Integrated patient speech: Connect the standalone typed-input voice diagnostic to the interview UI and approved patient facts. Student microphone input is not required.
+3. Microphone input: Let students ask questions out loud (push-to-talk with transcription). Typed questions are enough for now.
 4. Examination history: Save previous cases, feedback, and learning goals so students can revisit them.
 
-## Voice diagnostic and offline checks
+## Patient voice
 
-The standalone [voice test](tools/voice-smoke/README.md) accepts typed input, displays the complete reply, and plays buffered Realtime audio. It is separate from the web interview and generated cases.
+Students type their questions. Each patient reply appears in the chat in full, and the web app then reads exactly that text aloud with OpenAI text-to-speech (`gpt-4o-mini-tts`). The voice is chosen from the patient's sex and age and stays the same for the whole interview. Setup, edge cases and logs are described in [the web app README](vip-practice-web/README.md#patient-voice). Without an API key the interview still works, with text only.
 
-### Run the voice test
+Speaking to the patient with a microphone is a possible later extension and is not built.
 
-Requires Node.js 22+ and a browser with WebRTC support. Run from the repository root.
-
-1. Create `tools/voice-smoke/.env.local` if it does not exist (copy `.env.example`). Add your API key and save:
-
-   ```dotenv
-   OPENAI_API_KEY=your_key_here
-   ```
-
-2. Start the test server:
-
-   ```sh
-   node --env-file=tools/voice-smoke/.env.local tools/voice-smoke/server.mjs --live
-   ```
-
-3. Open [the voice test](http://127.0.0.1:3210). Optionally run **Check speaker — free beep**, then type a message and click **Send message**. Sending uses API credits; starting the server and the beep do not.
-4. To compare voices, select **Woman/Man — under 50/50 and over** before sending. Each profile produces one short sample. Replay or download it free; restart the server and refresh to test another profile.
-5. Stop the server with **Ctrl+C**. Restart and refresh after changing the key file.
-
-Usage and playback diagnostics are automatically saved to `tools/voice-smoke/logs/voice-test.log`. Interrupted calls may have missing usage. The key file and logs are git-ignored and remain local.
-
-### Offline checks
+## Offline checks
 
 ```sh
 python3 -m unittest discover -s tests
-node --test tools/voice-smoke/*.test.mjs
 ```
 
-For web checks, run `npm test` and `npm run typecheck` inside `vip-practice-web/`. These checks do not spend OpenAI credits.
+For web checks, run `npm test` and `npm run typecheck` inside `vip-practice-web/`. These checks use mocks and do not spend OpenAI credits.
