@@ -1,7 +1,9 @@
 // An in-memory interview backend that follows docs/api-contract.md.
-// DEMO ONLY: each reply is a random answer from the patient's own answer list, whatever the question.
-// It is not the LLM patient. The real backend replaces this.
-// Used by the demo backend (Synthea dataset, server side) and the built-in sample case (tests, try script).
+// It enforces the session rules (one question at a time, no duplicate replies, a question limit,
+// assessment only after the end) and asks a responder for each reply and for the feedback:
+// - randomResponder (below): a random answer from the patient's list, whatever the question
+//   (MOCK, used when no OpenAI key is configured, and by tests and the try-it script)
+// - createLlmResponder (lib/server/llm-patient.ts): the AI patient and AI feedback
 
 import { ApiError, type InterviewApi } from './client.ts';
 import {
@@ -12,8 +14,10 @@ import {
   type CreateSessionResponse,
   type Difficulty,
   type EndSessionResponse,
+  type Feedback,
   type PatientInfo,
   type SessionStatus,
+  type TestResult,
   type TurnRequest,
   type TurnResponse,
 } from './contract.ts';
@@ -22,17 +26,40 @@ export type LocalCase = {
   caseId: string;
   patient: PatientInfo;
   opening: Record<Difficulty, string>;
-  /** Everything this patient may say in each mode. A reply is drawn at random from this list. */
+  /** Everything this patient may say in each mode. The random responder draws from this list. */
   answers: Record<Difficulty, string[]>;
   expectedDiagnosis: string;
   keyFindings: string[];
 };
 
-type Options = {
+/** One finished question and reply, kept for later replies and for the feedback. */
+export type TranscriptEntry = {
+  question: string;
+  reply: string;
+  /** How the question was understood, such as 'answer', 'vague', 'tests' or 'unknown'. */
+  intent: string;
+  /** Answer-bank IDs the question was about. */
+  answerIds: string[];
+  /** Test keys whose results were shown. */
+  tests: string[];
+};
+
+export type Reply = Omit<TranscriptEntry, 'question' | 'reply'> & { text: string; results: TestResult[] };
+
+/** Produces the replies and the feedback for one session. */
+export type SessionResponder = {
+  reply(question: string, history: readonly TranscriptEntry[]): Promise<Reply>;
+  feedback(assessment: AssessmentRequest, history: readonly TranscriptEntry[]): Promise<Feedback>;
+};
+export type ResponderFactory<C extends LocalCase> = (caseData: C, difficulty: Difficulty) => SessionResponder;
+
+type Options<C extends LocalCase> = {
   /** Simulated thinking time before each reply. */
   delayMs?: number;
   /** Replaceable for tests. Returns a number from 0 (inclusive) to 1 (exclusive). */
   random?: () => number;
+  responder?: ResponderFactory<C>;
+  replySource?: 'llm' | 'random';
 };
 
 /** Hands out items in random order, without repeats until every item has been used. */
@@ -55,11 +82,40 @@ export function shuffleBag<T>(items: readonly T[], random: () => number = Math.r
   };
 }
 
+/** MOCK replies: a random answer from the patient's list, whatever the question. No grading. */
+export function randomResponder(random: () => number = Math.random): ResponderFactory<LocalCase> {
+  return (caseData, difficulty) => {
+    const answers = caseData.answers[difficulty];
+    const nextAnswer = answers.length > 0 ? shuffleBag(answers, random) : () => 'I’m not sure.';
+    return {
+      async reply() {
+        return { text: nextAnswer(), intent: 'random', answerIds: [], tests: [], results: [] };
+      },
+      async feedback() {
+        return {
+          expectedDiagnosis: caseData.expectedDiagnosis,
+          keyFindings: [...caseData.keyFindings],
+          summary:
+            'Demo feedback: the patient’s answers were picked at random, so your interview was not graded. ' +
+            'Compare your working diagnosis with the expected diagnosis and key findings.',
+          strengths: [],
+          improvements: [],
+        };
+      },
+    };
+  };
+}
+
 const errorDefaults: Record<ApiErrorCode, { message: string; retryable: boolean; status: number }> = {
   invalid_request: { message: 'A field is missing, empty or too long.', retryable: false, status: 400 },
   session_not_found: { message: 'No session exists with this ID.', retryable: false, status: 404 },
   session_ended: { message: 'This interview has already ended.', retryable: false, status: 409 },
   turn_in_progress: { message: 'The patient is still answering your last question.', retryable: true, status: 409 },
+  turn_limit_reached: {
+    message: `This interview has reached its limit of ${limits.maxTurnsPerSession} questions. End the examination to continue.`,
+    retryable: false,
+    status: 409,
+  },
   session_not_ended: { message: 'End the interview before you submit your assessment.', retryable: false, status: 409 },
   assessment_already_submitted: { message: 'You have already submitted an assessment for this interview.', retryable: false, status: 409 },
   service_unavailable: { message: 'The patient service is unavailable. Try again in a moment.', retryable: true, status: 503 },
@@ -71,23 +127,34 @@ function fail(code: ApiErrorCode, message = errorDefaults[code].message): Promis
   return Promise.reject(new ApiError(code, message, retryable, status));
 }
 
+/** Responder failures become a retryable service_unavailable error. */
+function toApiError(error: unknown): ApiError {
+  if (error instanceof ApiError) return error;
+  console.error('Interview responder failed:', error);
+  const { message, retryable, status } = errorDefaults.service_unavailable;
+  return new ApiError('service_unavailable', message, retryable, status);
+}
+
 function invalidText(value: unknown, maxChars: number): boolean {
   return typeof value !== 'string' || value.trim().length === 0 || value.trim().length > maxChars;
 }
 
 type LocalSession = {
   id: string;
-  caseData: LocalCase;
   difficulty: Difficulty;
   status: SessionStatus;
-  nextAnswer: () => string;
+  responder: SessionResponder;
+  history: TranscriptEntry[];
   turns: Map<string, Promise<TurnResponse>>;
   turnInProgress: boolean;
-  turnCount: number;
   ended?: EndSessionResponse;
+  grading?: Promise<AssessmentResponse>;
 };
 
-export function createLocalApi(cases: readonly LocalCase[], { delayMs = 500, random = Math.random }: Options = {}): InterviewApi {
+export function createLocalApi<C extends LocalCase>(
+  cases: readonly C[],
+  { delayMs = 500, random = Math.random, responder = randomResponder(random), replySource = 'random' }: Options<C> = {},
+): InterviewApi {
   if (cases.length === 0) throw new Error('createLocalApi needs at least one case');
   const nextCase = shuffleBag(cases, random);
   const sessions = new Map<string, LocalSession>();
@@ -100,16 +167,14 @@ export function createLocalApi(cases: readonly LocalCase[], { delayMs = 500, ran
       const difficulty = request?.difficulty;
       if (difficulty !== 'easy' && difficulty !== 'hard') return fail('invalid_request', 'Choose easy or hard.');
       const caseData = nextCase();
-      const answers = caseData.answers[difficulty];
       const session: LocalSession = {
         id: newId('ses'),
-        caseData,
         difficulty,
         status: 'active',
-        nextAnswer: answers.length > 0 ? shuffleBag(answers, random) : () => 'I’m not sure.',
+        responder: responder(caseData, difficulty),
+        history: [],
         turns: new Map(),
         turnInProgress: false,
-        turnCount: 0,
       };
       sessions.set(session.id, session);
       await wait();
@@ -120,6 +185,7 @@ export function createLocalApi(cases: readonly LocalCase[], { delayMs = 500, ran
         patient: { ...caseData.patient },
         opening: { text: caseData.opening[difficulty], audioUrl: null },
         createdAt: new Date().toISOString(),
+        replySource,
       };
       return response;
     },
@@ -132,20 +198,28 @@ export function createLocalApi(cases: readonly LocalCase[], { delayMs = 500, ran
       if (previous) return previous;
       if (session.status !== 'active') return fail('session_ended');
       if (session.turnInProgress) return fail('turn_in_progress');
+      if (session.history.length >= limits.maxTurnsPerSession) return fail('turn_limit_reached');
       if (invalidText(request?.clientTurnId, 200)) return fail('invalid_request', 'clientTurnId is missing.');
       if (invalidText(request.text, limits.turnTextMaxChars)) {
         return fail('invalid_request', `Questions must be 1–${limits.turnTextMaxChars} characters long.`);
       }
 
+      const question = request.text.trim();
       session.turnInProgress = true;
       const reply = (async (): Promise<TurnResponse> => {
         await wait();
-        session.turnCount += 1;
-        return { turnId: newId('turn'), clientTurnId: request.clientTurnId, patient: { text: session.nextAnswer(), audioUrl: null } };
+        const answer = await session.responder.reply(question, session.history).catch(error => {
+          throw toApiError(error);
+        });
+        const { text, intent, answerIds, tests, results } = answer;
+        session.history.push({ question, reply: text, intent, answerIds, tests });
+        return { turnId: newId('turn'), clientTurnId: request.clientTurnId, patient: { text, audioUrl: null }, results };
       })().finally(() => {
         session.turnInProgress = false;
       });
       session.turns.set(request.clientTurnId, reply);
+      // A failed turn is forgotten, so the same clientTurnId can be retried.
+      reply.catch(() => session.turns.delete(request.clientTurnId));
       return reply;
     },
 
@@ -155,13 +229,15 @@ export function createLocalApi(cases: readonly LocalCase[], { delayMs = 500, ran
       if (session.ended) return session.ended;
       if (session.turnInProgress) return fail('turn_in_progress');
       session.status = 'ended';
-      session.ended = { sessionId, status: 'ended', turnCount: session.turnCount, endedAt: new Date().toISOString() };
+      session.ended = { sessionId, status: 'ended', turnCount: session.history.length, endedAt: new Date().toISOString() };
       return session.ended;
     },
 
-    async submitAssessment(sessionId: string, request: AssessmentRequest) {
+    submitAssessment(sessionId: string, request: AssessmentRequest) {
       const session = sessions.get(sessionId);
       if (!session) return fail('session_not_found');
+      // A second click while the feedback is being written gets the same result.
+      if (session.grading) return session.grading;
       if (session.status === 'active') return fail('session_not_ended');
       if (session.status === 'assessed') return fail('assessment_already_submitted');
       if (
@@ -171,24 +247,24 @@ export function createLocalApi(cases: readonly LocalCase[], { delayMs = 500, ran
       ) {
         return fail('invalid_request', 'Fill in the working diagnosis, rationale and next step.');
       }
-      session.status = 'assessed';
-      await wait();
-      const response: AssessmentResponse = {
-        assessmentId: newId('asm'),
-        sessionId,
-        status: 'assessed',
-        submittedAt: new Date().toISOString(),
-        feedback: {
-          expectedDiagnosis: session.caseData.expectedDiagnosis,
-          keyFindings: [...session.caseData.keyFindings],
-          summary:
-            'Demo feedback: the patient’s answers were picked at random, so your interview was not graded. ' +
-            'Compare your working diagnosis with the expected diagnosis and key findings.',
-          strengths: [],
-          improvements: [],
-        },
+      const assessment: AssessmentRequest = {
+        workingDiagnosis: request.workingDiagnosis.trim(),
+        rationale: request.rationale.trim(),
+        nextStep: request.nextStep.trim(),
       };
-      return response;
+      // If the feedback fails, the session stays ended, so the student can submit again without losing anything.
+      const grading = (async (): Promise<AssessmentResponse> => {
+        await wait();
+        const feedback = await session.responder.feedback(assessment, session.history).catch(error => {
+          throw toApiError(error);
+        });
+        session.status = 'assessed';
+        return { assessmentId: newId('asm'), sessionId, status: 'assessed', submittedAt: new Date().toISOString(), feedback };
+      })().finally(() => {
+        session.grading = undefined;
+      });
+      session.grading = grading;
+      return grading;
     },
   };
 }

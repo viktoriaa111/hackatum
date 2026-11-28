@@ -1,6 +1,6 @@
 # Interview API contract
 
-**Status: draft v0.4 for issue #3.** The frontend proposed this draft, and whoever builds the backend needs to agree to it. None of these routes are implemented yet. Until the backend exists, the web app uses temporary fixtures with these same shapes and shows a visible "Demo data" label. The TypeScript copy of these types lives in `vip-practice-web/lib/api/contract.ts`. Change both files together.
+**Status: draft v0.5 for issue #3.** The frontend proposed this draft, and whoever builds the backend needs to agree to it. Until the real backend exists, the web app's own demo backend (`vip-practice-web/app/api/sessions/`) implements these routes: with an OpenAI key, an AI model writes the replies and feedback; without one, replies are random mock answers. The screens label both as demo data. The TypeScript copy of these types lives in `vip-practice-web/lib/api/contract.ts`. Change both files together.
 
 ## How the interview works
 
@@ -22,7 +22,8 @@ The student types; the patient speaks.
 - `difficulty` is `"easy"` or `"hard"`.
 - A session moves through these states: `active` → `ended` → `assessed`.
 - **The student never chooses a case.** The backend picks one at random when a session starts, so the student cannot tell the diagnosis from the case they picked.
-- **Hidden data stays on the server until the assessment.** No response includes the diagnosis, the answer key, chart findings, or the grading rubric before the student submits the assessment. Only the assessment response reveals the expected diagnosis and key findings, as part of the feedback.
+- **Hidden data stays on the server until the assessment.** No response includes the diagnosis, the answer key or the grading rubric before the student submits the assessment. A test result appears only when the student requests that test. The assessment response reveals the expected diagnosis and key findings, as part of the feedback.
+- **The patient model never sees hidden data.** It gets only the patient's answer bank and the names of the available tests. Test results are copied from the case record, never written by the model.
 
 ## Patient replies
 
@@ -36,6 +37,23 @@ Every patient reply, including the opening line, has this shape:
 - `text` is exactly what the audio says. The frontend shows it in the chat, and the feedback step uses it too.
 - **Word by word:** the chat reveals `text` one word at a time while the audio plays, following how far playback has progressed. The backend does not need to send word timings. If the student presses Stop or the audio cannot play, the rest of the text appears at once, so no part of the answer is lost.
 - If TTS fails, the backend still returns the reply with `audioUrl: null`. The browser then speaks `text` with its built-in voice and reveals the words the same way, so the patient always speaks.
+
+## What the patient says
+
+The patient answers only from the facts in its case. The model picks the answer that best fits the question and rephrases it naturally; it never adds facts. Some questions always get a fixed reply:
+
+| The student… | Patient reply |
+| --- | --- |
+| asks the patient's age, sex or appearance | "Can't you tell?" |
+| asks for the diagnosis, or whether the patient has a named disease | "Shouldn't you tell me?" |
+| writes something unclear, illogical or unrelated to the consultation | "I don't understand the question." |
+| asks a sensible question that the case doesn't cover | "I don't know." |
+
+In Hard mode, a vague question ("Tell me more") gets the vague Hard-mode version of the matching fact, so the student has to ask more precisely. A precise question gets the fact itself.
+
+## Clinical results
+
+The student can request an examination or test in a normal message, for example "Can we check your vital signs and do spirometry?". The patient acknowledges it, and the turn response lists the results in `results`, copied from the case record. Available tests: spirometry, temperature, heart rate, respiratory rate, oxygen saturation, lung exam, sweat chloride, chest CT and lung biopsy (pathology). A test that the case doesn't have returns one `results` entry with `test: "unavailable"`.
 
 ## Routes
 
@@ -63,9 +81,12 @@ Response `201`. `patient` holds only the information shown in the interview head
   "difficulty": "hard",
   "patient": { "displayName": "Anna", "age": 47, "sex": "female" },
   "opening": { "text": "Hi. My daughter said I should come in.", "audioUrl": "http://127.0.0.1:8000/audio/ses_8f2c1a_opening.mp3" },
-  "createdAt": "2026-11-28T14:05:00Z"
+  "createdAt": "2026-11-28T14:05:00Z",
+  "replySource": "llm"
 }
 ```
+
+`replySource` is optional and only sent by the demo backend: `"llm"` when an AI model writes the replies, `"random"` when they are mock random answers. The screens use it to label the demo.
 
 Errors: `invalid_request`, `service_unavailable`.
 
@@ -79,19 +100,23 @@ Request:
 { "clientTurnId": "0b6f2e7a-3c1d-4e59-9a0f-1d2c3b4a5e6f", "text": "When did the cough start?" }
 ```
 
-`text` is 1–1,000 characters after trimming.
+`text` is 1–1,000 characters after trimming. An interview allows at most 40 questions.
 
-Response `200`:
+Response `200`. `results` is empty unless the message requested tests:
 
 ```json
 {
   "turnId": "turn_3",
   "clientTurnId": "0b6f2e7a-3c1d-4e59-9a0f-1d2c3b4a5e6f",
-  "patient": { "text": "About three weeks ago, I think.", "audioUrl": "http://127.0.0.1:8000/audio/turn_3.mp3" }
+  "patient": { "text": "Sure, go ahead.", "audioUrl": "http://127.0.0.1:8000/audio/turn_3.mp3" },
+  "results": [
+    { "test": "spirometry", "label": "Spirometry", "text": "FEV₁ 2.6 L and FVC 4.0 L before bronchodilator (FEV₁/FVC 0.65); FEV₁ 3.1 L and FVC 4.1 L after (FEV₁/FVC 0.76)." },
+    { "test": "temperature", "label": "Temperature", "text": "36.8 °C" }
+  ]
 }
 ```
 
-Errors: `invalid_request`, `session_not_found`, `session_ended`, `turn_in_progress`, `service_unavailable`.
+Errors: `invalid_request`, `session_not_found`, `session_ended`, `turn_in_progress`, `turn_limit_reached`, `service_unavailable`.
 
 ### `POST /sessions/{sessionId}/end`
 
@@ -139,7 +164,7 @@ Response `201`. The feedback fields below were agreed on 2026-11-28. The backend
 }
 ```
 
-Errors: `invalid_request`, `session_not_found`, `session_not_ended`, `assessment_already_submitted`, `service_unavailable`.
+Errors: `invalid_request`, `session_not_found`, `session_not_ended`, `assessment_already_submitted`, `service_unavailable`. If writing the feedback fails (`service_unavailable`), the session stays `ended`, so the student can submit the same assessment again. A second submission while the feedback is still being written gets the same result.
 
 ## Errors
 
@@ -157,6 +182,7 @@ Every non-2xx response has this body:
 | `session_not_found` | 404 | no | The `sessionId` does not exist |
 | `session_ended` | 409 | no | A turn was sent after the session ended |
 | `turn_in_progress` | 409 | yes | Another turn in this session is still being processed |
+| `turn_limit_reached` | 409 | no | The interview already has 40 questions; end it to continue |
 | `session_not_ended` | 409 | no | The assessment was sent before the session ended |
 | `assessment_already_submitted` | 409 | no | An assessment for this session already exists |
 | `service_unavailable` | 503 | yes | The LLM failed or timed out while writing a patient reply or feedback |

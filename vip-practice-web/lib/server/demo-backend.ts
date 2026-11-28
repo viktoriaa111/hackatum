@@ -1,15 +1,20 @@
 // The demo backend behind app/api/sessions/**. It serves random patients from the generated
-// Synthea dataset in data/, using the random-answer engine in lib/api/local-backend.ts.
-// Set NEXT_PUBLIC_API_BASE_URL to use the real backend instead; these routes are then unused.
+// Synthea dataset in data/. With OPENAI_API_KEY set (in .env.local), an AI model understands each
+// question and writes the replies and feedback (lib/server/llm-patient.ts). Without a key, replies are
+// MOCK random answers (lib/api/local-backend.ts). Set NEXT_PUBLIC_API_BASE_URL to use a real backend instead.
 
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { ApiError, type InterviewApi } from '../api/client.ts';
 import { createLocalApi } from '../api/local-backend.ts';
 import { hasDataset, loadDatasetCases } from './dataset.ts';
+import { createLlmResponder } from './llm-patient.ts';
+import { createOpenAiChat } from './openai.ts';
 
-/** `version` is the dataset's modification time, so a newly generated dataset is loaded automatically. */
-type Backend = { api: InterviewApi; dir: string; version: number };
+/** Fast, inexpensive, and reliable with JSON schemas. Override with OPENAI_MODEL. */
+export const DEFAULT_MODEL = 'gpt-4.1-mini';
+
+type Backend = { api: InterviewApi; settings: string };
 
 // Kept on globalThis so every route file shares one set of sessions, even in development.
 const store = globalThis as typeof globalThis & { __vipDemoBackend?: Backend };
@@ -18,12 +23,13 @@ function dataRoot() {
   return process.env.VIP_DATA_DIR ?? path.resolve(process.cwd(), '..', 'data');
 }
 
+/** Usage log for every OpenAI call (ignored by Git). Summarise it with `npm run usage`. */
+export function usageLogFile() {
+  return process.env.VIP_OPENAI_LOG ?? path.resolve(process.cwd(), 'logs', 'openai-usage.log');
+}
+
 function getBackend(): Backend {
   const dir = dataRoot();
-  const cached = store.__vipDemoBackend;
-  if (cached?.dir === dir && hasDataset(dir) && cached.version === statSync(path.join(dir, 'patients.json')).mtimeMs) {
-    return cached;
-  }
   if (!hasDataset(dir)) {
     throw new ApiError(
       'service_unavailable',
@@ -32,10 +38,22 @@ function getBackend(): Backend {
       503,
     );
   }
-  const version = statSync(path.join(dir, 'patients.json')).mtimeMs;
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  const model = process.env.OPENAI_MODEL?.trim() || DEFAULT_MODEL;
+  // Rebuild when the dataset is regenerated or the key or model changes (sessions in progress are dropped).
+  const settings = [dir, statSync(path.join(dir, 'patients.json')).mtimeMs, apiKey ? `${model}:${apiKey.slice(-6)}` : 'random'].join('|');
+  if (store.__vipDemoBackend?.settings === settings) return store.__vipDemoBackend;
+
   const cases = loadDatasetCases(dir);
-  console.log(`Demo backend: ${cases.length} Synthea patients from ${dir}`);
-  store.__vipDemoBackend = { api: createLocalApi(cases), dir, version };
+  const api = apiKey
+    ? createLocalApi(cases, {
+        delayMs: 0,
+        replySource: 'llm',
+        responder: createLlmResponder(createOpenAiChat({ apiKey, model, logFile: usageLogFile() })),
+      })
+    : createLocalApi(cases, { replySource: 'random' });
+  console.log(`Demo backend: ${cases.length} Synthea patients from ${dir}; replies: ${apiKey ? `AI (${model})` : 'random mock (no OPENAI_API_KEY)'}`);
+  store.__vipDemoBackend = { api, settings };
   return store.__vipDemoBackend;
 }
 

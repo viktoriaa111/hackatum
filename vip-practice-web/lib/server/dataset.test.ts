@@ -35,8 +35,9 @@ function makeDataset() {
           label: 'Spirometry', status: 'abnormal', unit: 'L',
           value: { pre_bronchodilator: { fev1_l: 2, fvc_l: 3.2 }, post_bronchodilator: { fev1_l: 2.5, fvc_l: 3.3 } },
         },
+        temperature: { label: 'Temperature', status: 'normal', unit: 'Cel', value: 36.8 },
         sweat_chloride: { label: 'Sweat chloride', status: 'normal', unit: 'mmol/L', value: 20 },
-        chest_ct: { label: 'Chest CT', status: 'abnormal', value: 'A nodule  is present.' },
+        chest_ct: { label: 'Chest CT', status: 'abnormal', value: 'A spiculated nodule  2 cm  is present.' },
       },
     },
   ]);
@@ -57,15 +58,32 @@ test('turns each Synthea patient into a case with its own answers', () => {
   assert.equal(asthma.patient.sex, 'female');
   assert.equal(asthma.patient.age, 53);
   assert.ok(asthma.patient.displayName.length > 0);
+  assert.equal(asthma.openingId, 'complaint-1');
   assert.equal(asthma.opening.hard, 'I get out of breath more easily than I used to.');
   assert.match(asthma.opening.easy, new RegExp(`^Hi, I’m ${asthma.patient.displayName}\\. I get out of breath`));
   assert.deepEqual(asthma.answers.easy, ['Stairs are harder lately.', 'It started 3 months ago.', 'It fades on its own.', 'Cold air sets it off.']);
   assert.deepEqual(asthma.answers.hard, [...asthma.answers.easy, 'I blamed the weather.']);
   assert.equal(asthma.expectedDiagnosis, 'Asthma');
-  assert.deepEqual(asthma.keyFindings, [
-    'Spirometry: FEV₁ 2 → 2.5 L and FVC 3.2 → 3.3 L after bronchodilator (FEV₁/FVC 0.63 → 0.76)',
-    'Chest CT: A nodule is present.',
+});
+
+test('keeps each answer’s ID, topic and Hard-mode reply for the AI patient', () => {
+  const asthma = loadDatasetCases(makeDataset()).find(item => item.caseId === 'p-asthma');
+  assert.deepEqual(asthma?.bank.find(item => item.id === 'courses-1'), {
+    id: 'courses-1', category: 'courses', text: 'It started 3 months ago.', hardText: 'I blamed the weather.', followUpQuestion: 'When did it start?',
+  });
+  assert.equal(asthma?.bank.find(item => item.id === 'triggers-1')?.hardText, null);
+});
+
+test('writes each test result as a readable sentence and lists the abnormal ones as key findings', () => {
+  const asthma = loadDatasetCases(makeDataset()).find(item => item.caseId === 'p-asthma');
+  const spirometry = 'FEV₁ 2.0 L and FVC 3.2 L before bronchodilator (FEV₁/FVC 0.63); FEV₁ 2.5 L and FVC 3.3 L after (FEV₁/FVC 0.76).';
+  assert.deepEqual(asthma?.tests.map(item => [item.key, item.text]), [
+    ['spirometry', spirometry],
+    ['temperature', '36.8 °C'],
+    ['sweat_chloride', '20 mmol/L'],
+    ['chest_ct', 'A spiculated nodule, 2 cm, is present.'],
   ]);
+  assert.deepEqual(asthma?.keyFindings, [`Spirometry: ${spirometry}`, 'Chest CT: A spiculated nodule, 2 cm, is present.']);
 });
 
 test('a patient with only normal results gets a clear key finding', () => {

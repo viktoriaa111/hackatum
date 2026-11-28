@@ -12,6 +12,21 @@ type Result = { label: string; status: string; unit?: string; value: unknown };
 type AssessmentFile = { cases: { id: string; diagnosis: { description: string }; clinical_results: Record<string, Result> }[] };
 type HardFile = { cases: { id: string; hard_answers: Record<string, HardAnswer[]> }[] };
 
+/** One truthful answer from patients.json, with its Hard-mode reply from hard_context.json. */
+export type BankAnswer = {
+  id: string;
+  category: string;
+  text: string;
+  hardText: string | null;
+  /** A question that would recover the truthful answer (from hard_context.json). */
+  followUpQuestion: string | null;
+};
+
+/** One clinical result from assessment.json, written as a readable sentence. */
+export type CaseTest = { key: string; label: string; text: string; abnormal: boolean };
+
+export type DatasetCase = LocalCase & { openingId: string; bank: BankAnswer[]; tests: CaseTest[] };
+
 // Synthea's placeholder names are "Sample Patient1" and so on, so the demo gives each patient a first name.
 const FIRST_NAMES = {
   female: ['Anna', 'Maria', 'Laura', 'Sophie', 'Julia', 'Emma', 'Clara', 'Lena', 'Sarah', 'Nina', 'Eva', 'Hannah'],
@@ -34,20 +49,32 @@ function pickName(id: string, sex: 'female' | 'male'): string {
   return names[hash % names.length];
 }
 
-const clean = (text: string) => text.replace(/\s+/g, ' ').trim();
+// Synthea's CSV export turns each ", " in a text result into two spaces. Put the commas back.
+const clean = (text: string) => text.replace(/ {2}/g, ', ').replace(/\s+/g, ' ').trim();
 
-function describeResult(key: string, result: Result): string {
+const NUMBER_TEXT: Record<string, (value: string) => string> = {
+  temperature: value => `${value} °C`,
+  heart_rate: value => `${value} beats per minute`,
+  respiratory_rate: value => `${value} breaths per minute`,
+  oxygen_saturation: value => `${value}%`,
+};
+
+function resultText(key: string, result: Result): string {
   if (key === 'spirometry') {
-    const value = result.value as Record<'pre_bronchodilator' | 'post_bronchodilator', { fev1_l: number; fvc_l: number }>;
-    const pre = value.pre_bronchodilator;
-    const post = value.post_bronchodilator;
-    const ratio = (phase: { fev1_l: number; fvc_l: number }) => (phase.fev1_l / phase.fvc_l).toFixed(2);
-    return `Spirometry: FEV₁ ${pre.fev1_l} → ${post.fev1_l} L and FVC ${pre.fvc_l} → ${post.fvc_l} L after bronchodilator (FEV₁/FVC ${ratio(pre)} → ${ratio(post)})`;
+    type Phase = { fev1_l: number; fvc_l: number };
+    const { pre_bronchodilator: pre, post_bronchodilator: post } = result.value as Record<'pre_bronchodilator' | 'post_bronchodilator', Phase>;
+    const litres = (value: number) => value.toFixed(1);
+    const ratio = (phase: Phase) => (phase.fev1_l / phase.fvc_l).toFixed(2);
+    return `FEV₁ ${litres(pre.fev1_l)} L and FVC ${litres(pre.fvc_l)} L before bronchodilator (FEV₁/FVC ${ratio(pre)}); ` +
+      `FEV₁ ${litres(post.fev1_l)} L and FVC ${litres(post.fvc_l)} L after (FEV₁/FVC ${ratio(post)}).`;
   }
-  return `${result.label}: ${clean(String(result.value))}${result.unit ? ` ${result.unit}` : ''}`;
+  const value = clean(String(result.value));
+  const format = NUMBER_TEXT[key];
+  if (format) return format(value);
+  return result.unit ? `${value} ${result.unit}` : value;
 }
 
-export function loadDatasetCases(dir: string): LocalCase[] {
+export function loadDatasetCases(dir: string): DatasetCase[] {
   const patients = readJson<HistoryFile>(path.join(dir, 'patients.json')).cases;
   const assessments = new Map(readJson<AssessmentFile>(path.join(dir, 'assessment.json')).cases.map(row => [row.id, row]));
   const hardFile = path.join(dir, 'hard_context.json');
@@ -61,10 +88,25 @@ export function loadDatasetCases(dir: string): LocalCase[] {
     const sex = patient.gender === 'F' ? 'female' : 'male';
     const displayName = pickName(patient.id, sex);
 
+    const hardById = new Map(Object.values(hard.get(patient.id)?.hard_answers ?? {}).flat().map(item => [item.history_answer_id, item]));
+    const bank: BankAnswer[] = Object.entries(patient.history).flatMap(([category, items]) => items.map(item => ({
+      id: item.id,
+      category,
+      text: item.answer,
+      hardText: hardById.get(item.id)?.answer ?? null,
+      followUpQuestion: hardById.get(item.id)?.follow_up_question ?? null,
+    })));
+    const tests: CaseTest[] = Object.entries(assessment.clinical_results).map(([key, result]) => ({
+      key,
+      label: result.label,
+      text: resultText(key, result),
+      abnormal: result.status === 'abnormal',
+    }));
+
     // The first complaint answer is the opening line; every other truthful answer can be a reply.
-    const easy = Object.values(patient.history).flat().filter(item => item !== opening).map(item => item.answer);
-    const hardOnly = Object.values(hard.get(patient.id)?.hard_answers ?? {}).flat().map(item => item.answer);
-    const abnormal = Object.entries(assessment.clinical_results).filter(([, result]) => result.status === 'abnormal');
+    const easy = bank.filter(item => item.id !== opening.id).map(item => item.text);
+    const hardOnly = bank.flatMap(item => (item.hardText ? [item.hardText] : []));
+    const abnormal = tests.filter(test => test.abnormal);
 
     return {
       caseId: patient.id,
@@ -73,8 +115,11 @@ export function loadDatasetCases(dir: string): LocalCase[] {
       answers: { easy, hard: [...easy, ...hardOnly] },
       expectedDiagnosis: assessment.diagnosis.description,
       keyFindings: abnormal.length > 0
-        ? abnormal.map(([key, result]) => describeResult(key, result))
+        ? abnormal.map(test => `${test.label}: ${test.text}`)
         : ['No abnormal results: spirometry, vital signs, lung exam and chest CT were all normal.'],
+      openingId: opening.id,
+      bank,
+      tests,
     };
   });
 }

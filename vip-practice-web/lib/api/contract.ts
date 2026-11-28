@@ -1,5 +1,5 @@
 // Request and response types for the interview API.
-// Mirrors docs/api-contract.md (draft v0.4). Change both files together.
+// Mirrors docs/api-contract.md (draft v0.5). Change both files together.
 // The student types; the patient speaks through backend text-to-speech,
 // and the chat reveals the patient's words one by one during playback.
 
@@ -16,6 +16,9 @@ export type PatientReply = {
   audioUrl: string | null;
 };
 
+/** One clinical result the student asked for during the interview, such as spirometry. */
+export type TestResult = { test: string; label: string; text: string };
+
 // POST /sessions — the backend picks a random case.
 export type CreateSessionRequest = { difficulty: Difficulty };
 export type CreateSessionResponse = {
@@ -25,6 +28,8 @@ export type CreateSessionResponse = {
   patient: PatientInfo;
   opening: PatientReply;
   createdAt: string;
+  /** Demo backend only: 'llm' when an AI model writes the replies, 'random' when answers are picked at random. */
+  replySource?: 'llm' | 'random';
 };
 
 // POST /sessions/{sessionId}/turns
@@ -33,6 +38,8 @@ export type TurnResponse = {
   turnId: string;
   clientTurnId: string;
   patient: PatientReply;
+  /** Results of the tests this message asked for, in request order. Empty when it asked for none. */
+  results: TestResult[];
 };
 
 // POST /sessions/{sessionId}/end
@@ -71,6 +78,7 @@ export type ApiErrorCode =
   | 'session_not_found'
   | 'session_ended'
   | 'turn_in_progress'
+  | 'turn_limit_reached'
   | 'session_not_ended'
   | 'assessment_already_submitted'
   | 'service_unavailable'
@@ -83,6 +91,8 @@ export type ApiErrorBody = {
 
 export const limits = {
   turnTextMaxChars: 1000,
+  /** Caps the AI calls one interview can make. */
+  maxTurnsPerSession: 40,
   workingDiagnosisMaxChars: 300,
   rationaleMaxChars: 2000,
   nextStepMaxChars: 1000,
