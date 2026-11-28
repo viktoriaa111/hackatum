@@ -8,7 +8,7 @@ const patient: PatientInfo = { displayName: 'Anna', age: 47, sex: 'female' };
 const created = (sessionId = 'ses_1', openingText = 'Hi. My daughter said I should come in.'): CreateSessionResponse => ({
   sessionId, status: 'active', difficulty: 'easy', patient, opening: { text: openingText, audioUrl: null }, createdAt: '2026-11-28T14:05:00Z',
 });
-const turn = (turnId: string, text: string): TurnResponse => ({ turnId, clientTurnId: `c_${turnId}`, patient: { text, audioUrl: null } });
+const turn = (turnId: string, text: string): TurnResponse => ({ turnId, clientTurnId: `c_${turnId}`, patient: { text, audioUrl: null }, results: [] });
 
 const b64 = (text: string) => Buffer.from(text).toString('base64');
 const sse = (...events: object[]) => events.map(event => `data: ${JSON.stringify(event)}\n\n`).join('');
@@ -204,4 +204,14 @@ test('the oldest session is dropped when too many are kept', async () => {
   speech.attachToSession(created('ses_1'));
   speech.attachToSession(created('ses_2'));
   assert.equal((await speech.stream('ses_1', 'opening')).status, 404);
+});
+
+test('a turn with only test results stays silent and keeps its results', () => {
+  const { speech, calls } = setup(() => okEvents());
+  speech.attachToSession(created());
+  const results = [{ test: 'temperature', label: 'Temperature', text: '36.8 °C' }];
+  const reply = speech.attachToTurn('ses_1', { ...turn('turn_1', ''), results });
+  assert.equal(reply.patient.audioUrl, null);
+  assert.deepEqual(reply.results, results);
+  assert.equal(calls.length, 0);
 });

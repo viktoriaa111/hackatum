@@ -32,11 +32,12 @@ class PulmonologyExportTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.csv_dir = Path(temporary.name)
+        self.csv_dir = Path(temporary.name) / "csv"
+        self.csv_dir.mkdir()
         self.patients = [("p1", "1988-06-18", "", "F")]
         self.encounters = [
-            ("e1", "2026-05-12T10:30:00Z", "p1"),
-            ("e2", "2026-04-12T10:30:00Z", "p1"),
+            ("e1", "2026-05-12T10:30:00Z", "p1", "outpatient", "195967001"),
+            ("e2", "2026-04-12T10:30:00Z", "p1", "wellness", ""),
         ]
         self.conditions = [
             ("2026-05-12", "", "p1", "e1", "SNOMED-CT", "195967001", "Asthma"),
@@ -71,7 +72,7 @@ class PulmonologyExportTest(unittest.TestCase):
             for code, value in panel.items() if code not in omit
         )
         self.write_csv("patients.csv", "Id,BIRTHDATE,DEATHDATE,GENDER", self.patients)
-        self.write_csv("encounters.csv", "Id,START,PATIENT", self.encounters)
+        self.write_csv("encounters.csv", "Id,START,PATIENT,ENCOUNTERCLASS,REASONCODE", self.encounters)
         self.write_csv(
             "conditions.csv", "START,STOP,PATIENT,ENCOUNTER,SYSTEM,CODE,DESCRIPTION", self.conditions
         )
@@ -81,7 +82,7 @@ class PulmonologyExportTest(unittest.TestCase):
         )
         return export_cases(self.csv_dir, diagnosis, expected_count)
 
-    def test_patient_view_contains_only_sourced_interview_history(self):
+    def test_patient_view_contains_sourced_history_and_encounter_without_diagnosis(self):
         patients, assessments, context = self.export()
 
         self.assertEqual(patients, [{
@@ -89,9 +90,54 @@ class PulmonologyExportTest(unittest.TestCase):
             "age": 37,
             "gender": "F",
             "history": HISTORY,
+            "synthea_context": {
+                "encounter": {"id": "e1", "start": "2026-05-12T10:30:00Z", "class": "outpatient"},
+            },
+            "past_symptoms": [],
+            "chart_history": [],
         }])
         self.assertNotIn("hard_answers", assessments[0])
         self.assertEqual(context, [{"id": "p1", "hard_answers": self.hard_answers}])
+
+    def test_patient_history_uses_optional_imaging_and_symptom_exports_alongside_providers(self):
+        self.write_csv("providers.csv", "Id,NAME,SPECIALITY", [("pr1", "Example Provider", "GENERAL PRACTICE")])
+        self.write_csv("imaging_studies.csv", "Id,DATE,PATIENT,ENCOUNTER,MODALITY_DESCRIPTION,BODYSITE_DESCRIPTION", [
+            ("img1", "2026-04-12T10:45:00Z", "p1", "e2", "X-ray", "Chest"),
+        ])
+        symptoms_dir = self.csv_dir.parent / "symptoms" / "csv"
+        symptoms_dir.mkdir(parents=True)
+        (symptoms_dir / "symptoms.csv").write_text(
+            "PATIENT,AGE_BEGIN,PATHOLOGY,SYMPTOMS\np1,35,Sinusitis,headache:40;runny_nose:20\n",
+            encoding="utf-8",
+        )
+
+        patients, _, _ = self.export()
+
+        self.assertEqual(patients[0]["past_symptoms"], [{"age": 35, "symptoms": ["headache", "runny nose"]}])
+        self.assertEqual(patients[0]["chart_history"], [{
+            "topic": "prior_exam", "date": "2026-04-12", "detail": "X-ray Chest",
+            "source": {"table": "imaging_studies", "encounter_id": "e2", "code": None},
+        }])
+
+    def test_context_uses_latest_recognized_vaccine_per_group_on_or_before_visit(self):
+        self.encounters.extend([
+            ("e3", "2025-11-01T09:00:00Z", "p1", "wellness", ""),
+            ("e4", "2026-05-12T09:00:00Z", "p2", "wellness", ""),
+        ])
+        self.write_csv("immunizations.csv", "DATE,PATIENT,ENCOUNTER,CODE,DESCRIPTION,BASE_COST", [
+            ("2026-05-12T10:31:00Z", "p1", "e1", "140", "Future influenza shot", ""),
+            ("2026-04-12T11:30:00+01:00", "p1", "e2", "140", "Influenza", ""),
+            ("2025-11-01T09:00:00Z", "p1", "e3", "140", "Older influenza shot", ""),
+            ("2026-05-12T10:30:00Z", "p1", "e1", "208", "COVID-19 vaccine", ""),
+            ("2026-04-12T10:30:00Z", "p1", "e2", "113", "Td without pertussis", ""),
+            ("2026-05-12T09:00:00Z", "p2", "e4", "133", "Other patient's pneumococcal shot", ""),
+            ("2026-05-12T09:00:00Z", "p1", "e4", "115", "Encounter belongs to a different patient", ""),
+        ])
+        patients, _, _ = self.export()
+        self.assertEqual(patients[0]["synthea_context"]["respiratory_immunizations"], {
+            "influenza": {"system": "CVX", "code": "140", "date": "2026-04-12T10:30:00Z", "encounter_id": "e2"},
+            "covid_19": {"system": "CVX", "code": "208", "date": "2026-05-12T10:30:00Z", "encounter_id": "e1"},
+        })
 
     def test_each_category_has_unique_easy_ids_and_exactly_one_hard_reply_per_id(self):
         patients, _, context = self.export()
@@ -313,7 +359,9 @@ class PulmonologyExportTest(unittest.TestCase):
             "lung-pathology": "Lung biopsy confirms invasive adenocarcinoma.",
         })
 
-        self.assertEqual(set(patients[0]), {"id", "age", "gender", "history"})
+        self.assertEqual(set(patients[0]), {
+            "id", "age", "gender", "history", "synthea_context", "past_symptoms", "chart_history",
+        })
         self.assertNotIn("254637007", json.dumps(patients))
         assessment = assessments[0]
         self.assertEqual(assessment["diagnosis"]["code"], "254637007")

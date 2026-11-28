@@ -1,6 +1,6 @@
 // The switch between the real backend and the demo backend.
 // Unset (default): the app calls its own demo backend at /api, which serves random Synthea patients
-// with random answers (lib/server/demo-backend.ts).
+// with AI-generated replies (lib/server/demo-backend.ts).
 // Set NEXT_PUBLIC_API_BASE_URL (for example in .env.local) to use the real backend, then restart `npm run dev`.
 
 import { createHttpApi, type InterviewApi } from './client.ts';

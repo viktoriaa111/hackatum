@@ -8,7 +8,9 @@
     "start": "next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test \"lib/**/*.test.ts\"",
-    "try:api": "node --experimental-strip-types scripts/try-api.ts"
+    "try:api": "node --experimental-strip-types scripts/try-api.ts",
+    "try:live": "node --env-file=.env.local --experimental-strip-types scripts/try-api.ts --live",
+    "usage": "node --experimental-strip-types scripts/usage-summary.ts"
   },
   "dependencies": {
     "next": "16.4.6",
