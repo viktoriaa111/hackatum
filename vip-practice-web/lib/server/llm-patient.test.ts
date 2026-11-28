@@ -150,7 +150,7 @@ test('only the last three full exchanges are sent and older disclosed facts are 
 test('the feedback adds the case key and keeps the model’s points short', async () => {
   const { chat, requests } = fakeChat(
     output({ answer_ids: ['courses-1'], reply: 'Three months ago.' }),
-    { summary: 'Your diagnosis matches.', strengths: ['a', 'b', 'c', 'd'], improvements: ['1', '2', '3', '4', '5'] },
+    { summary: 'Your diagnosis matches.', strengths: ['a', 'b', 'c', 'd'], improvements: ['1', '2', '3', '4', '5'], diagnosis_matches: true },
   );
   const { api, session, ask } = await start('easy', chat);
   await ask('When did it start?');
@@ -160,6 +160,7 @@ test('the feedback adds the case key and keeps the model’s points short', asyn
   assert.equal(feedback.expectedDiagnosis, 'Asthma');
   assert.deepEqual(feedback.keyFindings, patient.keyFindings);
   assert.equal(feedback.summary, 'Your diagnosis matches.');
+  assert.equal(feedback.diagnosisMatches, true);
   assert.equal(feedback.strengths.length, 3);
   assert.equal(feedback.improvements.length, 4);
 
