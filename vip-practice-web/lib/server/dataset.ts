@@ -7,7 +7,29 @@ import type { LocalCase } from '../api/local-backend.ts';
 
 type Answer = { id: string; answer: string };
 type HardAnswer = { answer: string; history_answer_id: string; follow_up_question: string };
-type HistoryFile = { cases: { id: string; age: number; gender: string; history: Record<string, Answer[]> }[] };
+type RespiratoryVaccine = 'influenza' | 'covid_19' | 'pneumococcal' | 'pertussis';
+type RecordedImmunization = { system: 'CVX'; code: string; date: string; encounter_id: string };
+type SyntheaContext = {
+  encounter: { id: string; start: string; class?: string };
+  respiratory_immunizations?: Partial<Record<RespiratoryVaccine, RecordedImmunization>>;
+};
+type Demographics = {
+  birth_date: string | null;
+  full_name: string | null;
+  race: string | null;
+  ethnicity: string | null;
+  marital_status: string | null;
+};
+type HistoryFile = {
+  cases: {
+    id: string;
+    age: number;
+    gender: string;
+    history: Record<string, Answer[]>;
+    synthea_context?: SyntheaContext;
+    demographics?: Demographics;
+  }[];
+};
 type Result = { label: string; status: string; unit?: string; value: unknown };
 type AssessmentFile = { cases: { id: string; diagnosis: { description: string }; clinical_results: Record<string, Result> }[] };
 type HardFile = { cases: { id: string; hard_answers: Record<string, HardAnswer[]> }[] };
@@ -25,9 +47,14 @@ export type BankAnswer = {
 /** One clinical result from assessment.json, written as a readable sentence. */
 export type CaseTest = { key: string; label: string; text: string; abnormal: boolean };
 
-export type DatasetCase = LocalCase & { openingId: string; bank: BankAnswer[]; tests: CaseTest[] };
+export type DatasetCase = LocalCase & {
+  openingId: string;
+  bank: BankAnswer[];
+  tests: CaseTest[];
+  syntheaContext?: SyntheaContext;
+};
 
-// Synthea's placeholder names are "Sample Patient1" and so on, so the demo gives each patient a first name.
+// Older cohorts lack a usable full name.
 const FIRST_NAMES = {
   female: ['Anna', 'Maria', 'Laura', 'Sophie', 'Julia', 'Emma', 'Clara', 'Lena', 'Sarah', 'Nina', 'Eva', 'Hannah'],
   male: ['Thomas', 'Lukas', 'David', 'Felix', 'Jonas', 'Daniel', 'Peter', 'Martin', 'Paul', 'Simon', 'Erik', 'Jan'],
@@ -86,7 +113,7 @@ export function loadDatasetCases(dir: string): DatasetCase[] {
     const opening = patient.history.complaint?.[0];
     if (!opening) throw new Error(`Patient ${patient.id} has no complaint answer`);
     const sex = patient.gender === 'F' ? 'female' : 'male';
-    const displayName = pickName(patient.id, sex);
+    const displayName = patient.demographics?.full_name?.trim() || pickName(patient.id, sex);
 
     const hardById = new Map(Object.values(hard.get(patient.id)?.hard_answers ?? {}).flat().map(item => [item.history_answer_id, item]));
     const bank: BankAnswer[] = Object.entries(patient.history).flatMap(([category, items]) => items.map(item => ({
@@ -120,6 +147,7 @@ export function loadDatasetCases(dir: string): DatasetCase[] {
       openingId: opening.id,
       bank,
       tests,
+      ...(patient.synthea_context ? { syntheaContext: patient.synthea_context } : {}),
     };
   });
 }

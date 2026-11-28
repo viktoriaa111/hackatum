@@ -32,6 +32,37 @@ SPIROMETRY_PROCEDURE = "127783003"
 ENCOUNTER = "Pulmonology_Visit"
 HARD_CONTEXT_CODES = {f"hard-context-{topic}": topic for topic in HISTORY_FIELDS}
 
+FIRST_NAMES = {
+    "F": (
+        "Alexandra", "Amelia", "Anna", "Audrey", "Clara", "Elena", "Ella", "Emma",
+        "Hannah", "Isabel", "Julia", "Laura", "Leila", "Lucia", "Maya", "Naomi",
+        "Nina", "Nora", "Olivia", "Priya", "Rachel", "Sarah", "Sofia", "Zoe",
+    ),
+    "M": (
+        "Adam", "Amir", "Benjamin", "Daniel", "David", "Eli", "Ethan", "Felix",
+        "Hugo", "Isaac", "Jacob", "James", "Jonah", "Leo", "Lucas", "Martin",
+        "Mateo", "Nathan", "Omar", "Paul", "Samir", "Simon", "Thomas", "Victor",
+    ),
+}
+LAST_NAMES = (
+    "Bennett", "Brooks", "Campbell", "Chan", "Chen", "Diaz", "Evans", "Flores",
+    "Garcia", "Haddad", "Hayes", "Jensen", "Khan", "Kim", "Lee", "Martin",
+    "Miller", "Morgan", "Nguyen", "Ortiz", "Patel", "Parker", "Ramirez", "Reed",
+    "Rivera", "Shah", "Singh", "Soto", "Stewart", "Turner", "Walker", "Young",
+)
+
+
+def _synthetic_name(seed_id, gender, used_names):
+    first_names = FIRST_NAMES[gender]
+    name_count = len(first_names) * len(LAST_NAMES)
+    # A separate seed preserves all clinical and demographic draws in build_inputs.
+    name_index = random.Random(seed_id).randrange(name_count)
+    while len(used_names) < name_count and name_index in used_names:
+        name_index = (name_index + 1) % name_count
+    used_names.add(name_index)
+    first_index, last_index = divmod(name_index, len(LAST_NAMES))
+    return first_names[first_index], LAST_NAMES[last_index]
+
 
 def encode_interview_answers(answers):
     # The Synthea CSV writer replaces commas in text observations.
@@ -60,6 +91,7 @@ def build_inputs(diagnosis, count, seed, reference_date):
     variants = list(CASE_DIAGNOSES[diagnosis])
     rng.shuffle(variants)
     assignments, records = [], []
+    used_names = {gender: set() for gender in FIRST_NAMES}
     states = {
         "Initial": {"type": "Initial", "conditional_transition": assignments},
         "End_Interview": {"type": "EncounterEnd", "direct_transition": "Terminal"},
@@ -73,15 +105,17 @@ def build_inputs(diagnosis, count, seed, reference_date):
         panel = clinical_observations(diagnosis, code, rng.getrandbits(32))
         birth = date(reference_date.year - age - 1, 1, 1) + timedelta(days=rng.randrange(365))
         birthdate = birth.isoformat()
+        gender = rng.choice(("F", "M"))
+        given_name, family_name = _synthetic_name(seed_id, gender, used_names[gender])
         records.append({
             "individualId": seed_id,
-            "gender": rng.choice(("F", "M")),
+            "gender": gender,
             "dateOfBirth": birthdate,
             "seeds": [{
                 "seedId": seed_id,
                 "period": {"start": birthdate},
-                "givenName": "Sample",
-                "familyName": f"Patient{index + 1}",
+                "givenName": given_name,
+                "familyName": family_name,
                 "phone": "555-0100",
                 "addressLines": ["1 Example St"],
                 "city": "Boston",

@@ -8,6 +8,12 @@ import { hasDataset, loadDatasetCases } from './dataset.ts';
 const writeJson = (dir: string, file: string, cases: unknown[]) =>
   writeFileSync(path.join(dir, file), JSON.stringify({ generation: {}, cases }));
 const answers = (category: string, ...texts: string[]) => texts.map((answer, index) => ({ id: `${category}-${index + 1}`, answer }));
+const syntheaContext = {
+  encounter: { id: 'encounter-1', start: '2026-09-01T09:00:00Z', class: 'outpatient' },
+  respiratory_immunizations: {
+    influenza: { system: 'CVX', code: '140', date: '2025-10-01', encounter_id: 'encounter-0' },
+  },
+} as const;
 
 // A small dataset in the format `python -m pulmonology_ds_creation generate` writes.
 function makeDataset() {
@@ -15,6 +21,11 @@ function makeDataset() {
   writeJson(dir, 'patients.json', [
     {
       id: 'p-asthma', age: 53, gender: 'F',
+      synthea_context: syntheaContext,
+      demographics: {
+        full_name: 'Leila Morgan', birth_date: '1973-01-12',
+        race: 'white', ethnicity: 'nonhispanic', marital_status: null,
+      },
       history: {
         complaint: answers('complaint', 'I get out of breath more easily than I used to.', 'Stairs are harder lately.'),
         courses: answers('courses', 'It started 3 months ago.', 'It fades on its own.'),
@@ -57,7 +68,7 @@ test('turns each Synthea patient into a case with its own answers', () => {
   assert.ok(asthma);
   assert.equal(asthma.patient.sex, 'female');
   assert.equal(asthma.patient.age, 53);
-  assert.ok(asthma.patient.displayName.length > 0);
+  assert.equal(asthma.patient.displayName, 'Leila Morgan');
   assert.equal(asthma.openingId, 'complaint-1');
   assert.equal(asthma.opening.hard, 'I get out of breath more easily than I used to.');
   assert.match(asthma.opening.easy, new RegExp(`^Hi, I’m ${asthma.patient.displayName}\\. I get out of breath`));
@@ -74,6 +85,18 @@ test('keeps each answer’s ID, topic and Hard-mode reply for the AI patient', (
   assert.equal(asthma?.bank.find(item => item.id === 'triggers-1')?.hardText, null);
 });
 
+test('keeps optional Synthea context on the server-side case', () => {
+  const cases = loadDatasetCases(makeDataset());
+  const asthma = cases.find(item => item.caseId === 'p-asthma');
+  const bronchitis = cases.find(item => item.caseId === 'p-bronchitis');
+  assert.ok(asthma);
+  assert.ok(bronchitis);
+  assert.deepEqual(asthma.syntheaContext, syntheaContext);
+  assert.equal(Object.hasOwn(bronchitis, 'syntheaContext'), false);
+  assert.deepEqual(Object.keys(asthma.patient).sort(), ['age', 'displayName', 'sex']);
+  assert.equal(asthma.bank.some(item => /encounter|immunization/.test(item.category)), false);
+});
+
 test('writes each test result as a readable sentence and lists the abnormal ones as key findings', () => {
   const asthma = loadDatasetCases(makeDataset()).find(item => item.caseId === 'p-asthma');
   const spirometry = 'FEV₁ 2.0 L and FVC 3.2 L before bronchodilator (FEV₁/FVC 0.63); FEV₁ 2.5 L and FVC 3.3 L after (FEV₁/FVC 0.76).';
@@ -88,6 +111,7 @@ test('writes each test result as a readable sentence and lists the abnormal ones
 
 test('a patient with only normal results gets a clear key finding', () => {
   const bronchitis = loadDatasetCases(makeDataset()).find(item => item.caseId === 'p-bronchitis');
+  assert.ok(bronchitis?.patient.displayName);
   assert.equal(bronchitis?.patient.sex, 'male');
   assert.deepEqual(bronchitis?.answers.hard, ['Talking makes it worse.']);
   assert.match(bronchitis?.keyFindings[0] ?? '', /^No abnormal results/);

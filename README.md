@@ -20,9 +20,9 @@ Run from the repository root with Python 3.9 or later and Java 17 or later. Plac
 python -m pulmonology_ds_creation generate 1
 ```
 
-The number is the patient count **per disease**. This command creates five cases and prints a table of patient IDs, ages, and genders.
+The number is the patient count **per disease**. This command creates five cases and prints a table of patient IDs, ages, and genders. New cases use short IDs in the form `PT-XXXX-XXXX-XXXX` across the generated files and CLI.
 
-By default, a successful run writes or replaces `data/patients.json`, `data/assessment.json`, and `data/hard_context.json`. Use `--data-dir` to choose a different output directory, `--seed` to vary the reproducible sample, `--jar` for a JAR elsewhere, or `--java` for a specific Java installation.
+By default, a successful run writes or replaces `data/patients.json`, `data/assessment.json`, `data/hard_context.json`, and `data/records.json`. Use `--data-dir` to choose a different output directory, `--seed` to vary the reproducible sample, `--jar` for a JAR elsewhere, or `--java` for a specific Java installation.
 
 ## Inspect the dataset
 
@@ -34,13 +34,27 @@ python -m pulmonology_ds_creation case --patient PATIENT_ID --topic courses --di
 python -m pulmonology_ds_creation case --patient PATIENT_ID --view chart
 python -m pulmonology_ds_creation case --patient PATIENT_ID --test spirometry
 python -m pulmonology_ds_creation case --patient PATIENT_ID --view assessment
+python -m pulmonology_ds_creation case --patient PATIENT_ID --view record
 ```
 
-Copy a patient ID from the generation table or `cohort`. Both inspection commands look in `data/` first. Pass `--data-dir` to inspect another directory, such as an earlier `data/pulmonology-run-*` folder. Use `--topic` to filter to one interview category. Older topic names such as `symptom_history` still work as aliases. Generate a fresh cohort for the structured answer pairs.
+Copy a patient ID from the generation table or `cohort`. Both inspection commands look in `data/` first. New datasets also accept the original Synthea UUID as a lookup alias for `case`. Older datasets remain readable. Pass `--data-dir` to inspect another directory, such as an earlier `data/pulmonology-run-*` folder. Use `--topic` to filter to one interview category. Older topic names such as `symptom_history` still work as aliases. Generate a fresh cohort to create the full record view.
+
+### Complete records for local review
+
+`records.json` groups patients by disease in the `diseases` object. The groups are ordered `asthma`, `copd`, `acute-bronchitis`, `cystic-fibrosis`, and `lung-cancer`. Each record keeps the short patient ID and the original source UUID as `synthea_id`. `--view record` displays one of these records.
+
+- `demographics` includes birth date, synthetic full name, race, ethnicity, and marital status.
+- The visit history includes dates, encounter classes, providers, and recorded visit reasons. Conditions include diagnoses and recorded onset and resolution dates.
+- Treatment records include prescriptions and their start and stop dates, procedures, care plans, devices, and supplies.
+- Allergy records include allergens or intolerances and any recorded reactions and severity. Immunization records include administration dates.
+
+The complete record includes the interview history and clinical chart. Events are sourced from Synthea through the selected encounter. Empty sections mean the export contains no matching rows, and unrecorded values are unknown. The web interview reads the core case files. The full record, which contains diagnoses and diagnostic visit reasons, is for local review.
 
 ### Interview record format
 
 Each case in `patients.json` has a `history` object with `complaint`, `courses`, `triggers`, `impacts`, `exposures`, and `associated`. Each category contains at least two truthful answers with IDs scoped to that patient.
+
+New cases also have `synthea_context.encounter` with the visit ID, UTC start time, and encounter class when recorded. `synthea_context.respiratory_immunizations` keeps the latest Synthea-recorded dose by the visit for each supported vaccine group (influenza, COVID-19, pneumococcal, and pertussis). Each entry includes its CVX code, administration time, and source encounter ID. Missing entries mean the export has no matching record. The web server retains the context for later use. [Synthea CSV data dictionary](https://github.com/synthetichealth/synthea/wiki/CSV-File-Data-Dictionary)
 
 `hard_context.json` stores `hard_answers` under the same six categories. Join it to `patients.json` by patient ID, or use `case --difficulty hard` to see both together. Each Hard reply points to one distinct truthful answer in the same category via `history_answer_id` and has a `follow_up_question` that can recover that fact. Easy mode reads the truthful history. Hard replies can offer an everyday explanation or omit the detail the student needs.
 

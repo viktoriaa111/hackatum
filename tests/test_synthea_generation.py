@@ -10,7 +10,7 @@ from unittest.mock import patch
 from pulmonology_ds_creation import synthea
 
 
-DATASET_FILES = ("patients.json", "assessment.json", "hard_context.json")
+DATASET_FILES = ("patients.json", "assessment.json", "hard_context.json", "records.json")
 
 
 class SyntheaGenerationTest(unittest.TestCase):
@@ -35,8 +35,8 @@ class SyntheaGenerationTest(unittest.TestCase):
         for diagnosis in synthea.DIAGNOSIS_CODES:
             patient_id = f"{label}-{diagnosis}"
             yield (
-                [{"id": patient_id, "age": 41, "gender": "F"}],
-                [{"id": patient_id, "diagnosis": diagnosis}],
+                [{"id": patient_id, "age": 41, "gender": "F", "history": {}, "synthea_context": {}}],
+                [{"id": patient_id, "diagnosis": diagnosis, "clinical_results": {}}],
                 [{"id": patient_id, "hard_answers": {}}],
             )
 
@@ -46,6 +46,9 @@ class SyntheaGenerationTest(unittest.TestCase):
             patch.object(synthea, "build_inputs", return_value=({}, {})),
             patch.object(synthea.subprocess, "run", return_value=success, side_effect=java_results),
             patch.object(synthea, "export_cases", side_effect=exports or self.fake_exports(label)),
+            patch.object(synthea, "build_patient_records", side_effect=lambda _, assessments: {
+                case["id"]: {"demographics": {"full_name": "Test Patient"}} for case in assessments
+            }),
             redirect_stdout(io.StringIO()),
         ):
             return synthea.generate_cases(self.data, self.jar, "java", 1, seed)
@@ -81,11 +84,12 @@ class SyntheaGenerationTest(unittest.TestCase):
         with patch.object(synthea, "DATA_ROOT", self.data):
             self.assertEqual(synthea.latest_cohort(), legacy)
             self.write_previous_cohort()
+            (self.data / "records.json").unlink()
             self.assertEqual(synthea.latest_cohort(), self.data)
             (self.data / "hard_context.json").unlink()
             self.assertEqual(synthea.latest_cohort(), legacy)
 
-    def test_repeated_generation_overwrites_only_the_three_dataset_files(self):
+    def test_repeated_generation_publishes_four_matching_files_and_keeps_unrelated_files(self):
         self.data.mkdir()
         legacy = self.data / "pulmonology-run-20261128-160000-000000"
         legacy.mkdir()
@@ -97,13 +101,24 @@ class SyntheaGenerationTest(unittest.TestCase):
         first = self.run_generation("first", 42)
         self.assertEqual(len(first), 5)
         latest = self.run_generation("second", 43)
-        expected_ids = {f"second-{diagnosis}" for diagnosis in synthea.DIAGNOSIS_CODES}
+        expected_ids = {synthea.readable_patient_id(f"second-{diagnosis}") for diagnosis in synthea.DIAGNOSIS_CODES}
         self.assertEqual({patient["id"] for patient in latest}, expected_ids)
         generations = []
-        for content in self.read_dataset().values():
+        for name, content in self.read_dataset().items():
             payload = json.loads(content)
             generations.append(payload["generation"])
-            self.assertEqual({case["id"] for case in payload["cases"]}, expected_ids)
+            if name == "records.json":
+                self.assertEqual(list(payload["diseases"]), list(synthea.DIAGNOSIS_CODES))
+                for diagnosis, (row,) in payload["diseases"].items():
+                    self.assertEqual(row["synthea_id"], f"second-{diagnosis}")
+                    self.assertEqual(row["id"], synthea.readable_patient_id(row["synthea_id"]))
+                    self.assertEqual(row["diagnosis"], diagnosis)
+                    self.assertRegex(row["id"], r"^PT-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$")
+            else:
+                self.assertEqual({case["id"] for case in payload["cases"]}, expected_ids)
+                if name == "patients.json":
+                    self.assertTrue(all("diagnosis" not in case for case in payload["cases"]))
+                    self.assertTrue(all(case["demographics"]["full_name"] == "Test Patient" for case in payload["cases"]))
         self.assertTrue(all(generation == generations[0] for generation in generations))
         self.assertEqual(note.read_text(encoding="utf-8"), "keep this note")
         self.assertEqual(legacy_file.read_text(encoding="utf-8"), "archived cohort")
@@ -182,6 +197,20 @@ class SyntheaGenerationTest(unittest.TestCase):
         with patch.object(synthea.sys, "argv", command), redirect_stdout(stdout):
             self.assertEqual(synthea.main(), 0)
         self.assertEqual(json.loads(stdout.getvalue()), patient)
+
+    def test_case_can_open_disease_grouped_records_by_display_id_or_source_uuid(self):
+        self.data.mkdir()
+        patient = {"id": synthea.readable_patient_id("source-uuid"), "history": {}}
+        record = {**patient, "synthea_id": "source-uuid", "diagnosis": {"description": "Asthma"}}
+        (self.data / "records.json").write_text(json.dumps({"diseases": {"asthma": [record]}}), encoding="utf-8")
+        (self.data / "patients.json").write_text(json.dumps({"cases": [patient]}), encoding="utf-8")
+        for patient_id in (record["id"], record["synthea_id"]):
+            for view, expected in (("record", record), ("patient", patient)):
+                command = ["synthea", "case", "--patient", patient_id, "--view", view, "--data-dir", str(self.data)]
+                stdout = io.StringIO()
+                with patch.object(synthea.sys, "argv", command), redirect_stdout(stdout):
+                    self.assertEqual(synthea.main(), 0)
+                self.assertEqual(json.loads(stdout.getvalue()), expected)
 
 
 if __name__ == "__main__":
