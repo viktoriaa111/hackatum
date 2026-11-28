@@ -1,4 +1,5 @@
 *.pdf
-/data/synthea/
-/data/.synthea-*/
+/data/.pulmonology-*/
+/synthea-with-dependencies.jar
 __pycache__/
+*.json
