@@ -73,7 +73,7 @@ The excerpt shows `courses` for one illustrative patient.
 
 A future LLM can vary the phrasing while keeping the facts and answer IDs fixed. The generator runs locally with Python and Synthea.
 
-The chart and answer key are saved in `assessment.json`. Use `--test` to reveal a single requested finding, such as `chest_ct` or `lung_pathology`. The web demo currently uses its scripted case.
+The chart and answer key are saved in `assessment.json`. Use `--test` to reveal a single requested finding, such as `chest_ct` or `lung_pathology`. The web demo serves these generated patients with mock random replies; see [the web app README](vip-practice-web/README.md).
 
 ## Filter a Synthea CSV sample
 

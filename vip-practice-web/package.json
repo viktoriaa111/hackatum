@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --test lib/patient.test.ts"
+    "test": "node --experimental-strip-types --test \"lib/**/*.test.ts\"",
+    "try:api": "node --experimental-strip-types scripts/try-api.ts"
   },
   "dependencies": {
     "next": "16.4.6",
