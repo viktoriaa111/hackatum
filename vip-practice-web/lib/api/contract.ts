@@ -67,6 +67,8 @@ export type Feedback = {
   summary: string;
   strengths: string[];
   improvements: string[];
+  /** True when the feedback model judged the working diagnosis to match the expected one (clinically equivalent names count). Missing in mock feedback. */
+  diagnosisMatches?: boolean;
 };
 export type AssessmentResponse = {
   assessmentId: string;

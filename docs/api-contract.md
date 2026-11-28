@@ -173,10 +173,13 @@ Response `201`. The feedback fields below were agreed on 2026-11-28. The backend
     "keyFindings": ["FEV₁ rose by 15% (0.32 L) after bronchodilator"],
     "summary": "You explored triggers and symptom variability well. You did not ask about family history.",
     "strengths": ["Asked about triggers such as cold air and exercise"],
-    "improvements": ["Ask about a family history of asthma or allergies"]
+    "improvements": ["Ask about a family history of asthma or allergies"],
+    "diagnosisMatches": true
   }
 }
 ```
+
+`diagnosisMatches` is `true` when the feedback model judges the working diagnosis to be the expected one or a clinically equivalent name. The feedback box is then shown in teal. It is missing in mock feedback and when no questions were asked.
 
 Errors: `invalid_request`, `session_not_found`, `session_not_ended`, `assessment_already_submitted`, `service_unavailable`. If writing the feedback fails (`service_unavailable`), the session stays `ended`, so the student can submit the same assessment again. A second submission while the feedback is still being written gets the same result.
 
