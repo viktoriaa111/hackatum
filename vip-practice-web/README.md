@@ -4,10 +4,10 @@ A separate Next.js App Router, React, and TypeScript version of the VIP Practice
 
 ## Run locally
 
-Use Node.js 22 or newer. In Terminal:
+Use Node.js 22 or newer and run these commands from the repository root.
 
 ```sh
-cd /Users/viktoria/Documents/ChatGPT/Hackatum/vip-practice-web
+cd vip-practice-web
 npm install
 npm run dev
 ```
