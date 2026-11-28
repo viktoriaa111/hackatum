@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One-turn voice test</title>
+<style>
+body{font:17px system-ui;max-width:720px;margin:48px auto;padding:0 20px;color:#18302b;background:#f5faf8}
+button{font:inherit;padding:12px;margin:8px 8px 8px 0;cursor:pointer}pre{white-space:pre-wrap;background:white;padding:16px;border:1px solid #ccd9d4}audio{width:100%}meter{width:100%}
+</style>
+<h1>One-turn voice test</h1>
+<p>No patient dataset needed. Say “Hello” during the three-second recording. The AI should always say:</p>
+<blockquote id="reply"></blockquote>
+<p id="mode" role="status">Checking local configuration…</p>
+<button id="check">1. Check microphone and speaker — free</button>
+<p>Microphone level: <meter id="level" min="0" max="1" value="0"></meter></p>
+<button id="start" disabled>2. Run ONE live test — uses API credit</button>
+<button id="stop" disabled>Stop</button>
+<audio id="audio" controls autoplay></audio>
+<pre id="log" aria-live="polite"></pre>
+<p>This measures transport/playback, not medical accuracy or understanding. Playback timing is an API event estimate, not an acoustic measurement.</p>
+<script type="module">
+const $ = id => document.getElementById(id);
+const log = text => { $('log').textContent += text + '\n'; };
+const config = await fetch('/config').then(r => r.json());
+$('reply').textContent = config.reply;
+$('mode').textContent = `${config.live ? 'LIVE' : 'OFFLINE — API calls blocked'}. Model: ${config.model}. ${config.keyPresent ? 'Server key configured.' : 'Server key missing.'}`;
+let pc, dc, stream, context, timers = [], finished = false, sent = false, committedAt;
+const later = (fn, ms) => { const id = setTimeout(fn, ms); timers.push(id); return id; };
+function localClose() {
+  timers.forEach(clearTimeout); timers = [];
+  stream?.getTracks().forEach(t => t.stop()); dc?.close(); pc?.close();
+  context?.close(); $('stop').disabled = true;
+}
+async function stop(reason) {
+  if (finished) return;
+  finished = true;
+  localClose(); log(reason);
+  try { await fetch('/stop', { method: 'POST', keepalive: true }); }
+  catch { log('Server hangup could not be confirmed.'); }
+}
+window.addEventListener('pagehide', () => {
+  localClose(); navigator.sendBeacon('/stop', '');
+});
+$('check').onclick = async () => {
+  $('check').disabled = true;
+  try {
+    context = new AudioContext(); await context.resume();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain(); gain.gain.value = 0.05;
+    oscillator.connect(gain).connect(context.destination); oscillator.start(); oscillator.stop(context.currentTime + 0.25);
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const analyser = context.createAnalyser();
+    context.createMediaStreamSource(stream).connect(analyser);
+    const samples = new Float32Array(analyser.fftSize);
+    log('Local check: speak now; the microphone meter should move. You should have heard a short beep.');
+    const meter = setInterval(() => {
+      analyser.getFloatTimeDomainData(samples);
+      $('level').value = Math.min(1, Math.sqrt(samples.reduce((s,x) => s+x*x,0)/samples.length)*5);
+    }, 80);
+    setTimeout(() => {
+      clearInterval(meter); localClose();
+      $('start').disabled = !(config.live && config.keyPresent && !config.attempted);
+      log('Local check complete. No data was sent to OpenAI.');
+      $('check').disabled = false;
+    }, 3000);
+  } catch (e) { localClose(); log(`Local check failed: ${e.message}`); $('check').disabled = false; }
+};
+$('stop').onclick = () => void stop('Stopped by you.');
+$('start').onclick = async () => {
+  $('start').disabled = true; $('check').disabled = true; $('stop').disabled = false;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } });
+    const track = stream.getAudioTracks()[0]; track.enabled = false;
+    pc = new RTCPeerConnection();
+    pc.addTrack(track, stream);
+    pc.ontrack = event => {
+      $('audio').srcObject = event.streams[0];
+      $('audio').play().catch(() => log('Playback blocked: press Play on the audio control.'));
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed') void stop('WebRTC connection failed. No retry.');
+    };
+    dc = pc.createDataChannel('oai-events');
+    dc.onmessage = ({ data }) => {
+      const event = JSON.parse(data);
+      if (event.type === 'session.created') log('Realtime session established.');
+      if (event.type === 'input_audio_buffer.committed' && !sent) {
+        sent = true;
+        dc.send(JSON.stringify({ type: 'response.create', response: { output_modalities: ['audio'] } }));
+      }
+      if (event.type === 'output_audio_buffer.started' && committedAt) {
+        log(`Commit → playback-start event: ${Math.round(performance.now() - committedAt)} ms.`);
+      }
+      if (event.type === 'response.output_audio_transcript.done') log(`AI transcript: ${event.transcript}`);
+      if (event.type === 'response.done') {
+        log(`Response status: ${event.response.status}. Usage: ${JSON.stringify(event.response.usage ?? 'unavailable')}`);
+        if (event.response.status !== 'completed') void stop('Response did not complete. No retry.');
+      }
+      if (event.type === 'output_audio_buffer.stopped') void stop('Playback completed. Test ended.');
+      if (event.type === 'error') void stop(`API error: ${event.error?.message ?? 'unknown'}. No retry.`);
+    };
+    dc.onopen = () => {
+      if (finished) return;
+      log('RECORDING for 3 seconds. Say “Hello” now.');
+      track.enabled = true;
+      later(() => {
+        track.enabled = false;
+        log('Recording stopped. Sending one audio turn…');
+        // Let the final WebRTC audio packets arrive before committing the buffer.
+        later(() => {
+          committedAt = performance.now();
+          dc.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+        }, 250);
+      }, 3000);
+    };
+    const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
+    log('Creating one paid session. No automatic retries.');
+    later(() => void stop('Time limit reached. Test ended.'), config.sessionLimitMs);
+    const response = await fetch('/session', { method: 'POST',
+      headers: { 'Content-Type': 'application/sdp' }, body: offer.sdp,
+      signal: AbortSignal.timeout(18000) });
+    const answer = await response.text();
+    if (!response.ok) throw new Error(answer);
+    if (!finished) await pc.setRemoteDescription({ type: 'answer', sdp: answer });
+  } catch (e) { await stop(`Test failed: ${e.message}`); }
+};
+</script>
+</html>
