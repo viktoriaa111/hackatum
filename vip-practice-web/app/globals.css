@@ -19,3 +19,4 @@ h1{color:var(--brand-deep)}
 .brand-logo{display:block;width:56px;height:56px;flex-shrink:0;object-fit:contain;border-radius:13px}
 
 .brand-text{display:flex;flex-direction:column;gap:3px;font-size:.78rem;font-weight:500;letter-spacing:1.6px;text-transform:uppercase;color:var(--muted);line-height:1.2}.brand-text b{font-weight:800;color:var(--ink)}
+.demo-banner{display:flex;gap:9px;align-items:flex-start;margin:14px 0;padding:11px 14px;border-radius:12px;background:#fff4d6;color:#5c4300;font-size:.8rem;line-height:1.5}.demo-banner svg{flex-shrink:0;margin-top:2px}.error-text{color:#a15b54;font-size:.85rem;line-height:1.5;text-align:center;margin-top:12px}.assessment-field{margin-top:22px}.info-card ul{margin:0;padding-left:20px;line-height:1.65;font-size:.95rem}.info-card li+li{margin-top:6px}.info-card p+p{margin-top:8px}
