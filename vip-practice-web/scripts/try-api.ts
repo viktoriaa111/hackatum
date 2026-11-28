@@ -1,7 +1,7 @@
 // Runs one demo examination in the terminal with the same engine as the web app.
 //   npm run try:api [-- hard]   MOCK random replies, no OpenAI calls (sample patient if data/ is empty)
 //   npm run try:live [-- hard]  PAID: the AI patient answers scripted questions and writes feedback,
-//                               about 10 OpenAI calls. Needs OPENAI_API_KEY in .env.local and data/.
+//                               at most 11 OpenAI calls. Needs OPENAI_API_KEY in .env.local and data/.
 
 import path from 'node:path';
 import { sampleCase } from '../lib/api/fixtures.ts';
@@ -14,7 +14,7 @@ import { createOpenAiChat, type UsageEntry } from '../lib/server/openai.ts';
 const args = process.argv.slice(2);
 const live = args.includes('--live');
 const difficulty = args.includes('hard') ? 'hard' : 'easy';
-const dataDir = path.resolve('..', 'data');
+const dataDir = process.env.VIP_DATA_DIR ?? path.resolve('..', 'data');
 const usage: UsageEntry[] = [];
 
 function createApi() {
@@ -43,7 +43,7 @@ const questions = live
       'What is the capital of France?',
       'Do you take any medication?',
       'Can we check your vital signs and do a spirometry test?',
-      'Do you smoke?', // asked again: answered from the session cache, no new call
+      'Do you smoke?', // deliberate repeat: should acknowledge the previous answer
     ]
   : ['What brings you in today?', 'When did it start?', 'What makes it worse?', 'Do you smoke?'];
 

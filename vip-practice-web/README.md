@@ -35,22 +35,15 @@ The screens call the interview API described in [`docs/api-contract.md`](../docs
 
 Copy `.env.example` to `.env.local` and set `OPENAI_API_KEY`. `.env.local` is ignored by Git, and the key is only used on the server. Optionally set `OPENAI_MODEL` (default `gpt-4.1-mini`).
 
-- **One model call per question** classifies it, picks the best answers from the patient's answer bank and rephrases them. The patient never adds facts.
-- **Fixed replies:** "Can't you tell?" (age, sex), "Shouldn't you tell me?" (the diagnosis), "I don't understand the question." (unclear or unrelated), "I don't know." (not covered by the case). Direct diagnosis and age questions are recognised in code without a model call.
-- **Hard mode:** a vague question gets the vague Hard-mode version of the fact; a precise question gets the fact.
-- **Test requests** ("Can we do spirometry?") show results copied from `assessment.json`. The model never sees the diagnosis or any test values.
-- **Feedback:** one more call after the assessment writes the summary, strengths and improvements. The expected diagnosis and key findings come from the case record.
-- **Limits:** 40 questions per interview, 220 output tokens per reply, 20-second timeout, no automatic retries. A failed call shows an error, and the student can try again.
+- The patient generates a reply from case facts, the latest three exchanges, and the facts already disclosed. Easy gives fuller answers. Hard uses everyday language, may hesitate on broad questions, and gives the requested detail after a focused follow-up.
+- Unrelated questions get “This is not on topic.” Gaps in the case are treated as unknown. A deliberately repeated question is answered in context. Retries with the same turn ID reuse the original request.
+- Prior examinations are dated and separate from tests ordered in the interview. Ask for earlier results or compare the same test across visits when both dates are recorded. Each question selects a bounded set of historical facts locally before the existing model call. Results come directly from the dataset. The patient model receives test names and can request them by key. The grading answer and test values stay out of its prompt.
+- The generation command keeps earlier Synthea conditions, medication and allergy records, procedures, and selected results when available. New cohorts can also include symptoms from the separate Synthea export where an earlier age is documented. Missing history stays unknown. Older cohorts still work with their existing symptom facts. To add chart history, generate a fresh cohort or point `VIP_DATA_DIR` at a separate generated one.
+- The default model is `gpt-4.1-mini` unless you set `OPENAI_MODEL`. Allow at most one model call per question and one for completed-interview feedback, 300 output tokens for a patient turn, and no automatic retries. The interview limit is 40 questions.
 
-Every call is logged to `logs/openai-usage.log` (ignored by Git) with time, model, status, token counts and latency, never conversation text or the key. `npm run usage` summarises the log and estimates the spend. `npm run try:live` (or `npm run try:live -- hard`) runs a scripted interview against the real model: about 10 paid calls, under $0.01.
+Calls are logged locally in `logs/openai-usage.log` with model, status, usage, and timing. Use `npm run usage` to estimate logged spend. `npm run try:live` makes up to 11 paid text calls. Confirm budget and model before running it. Dialogue and teaching cases still need clinical and conversation review.
 
-This is a prototype: replies and feedback are AI-generated and not clinically reviewed. The screens say so.
-
-### Mock replies (without a key)
-
-Each question gets a **random** answer from the patient's history, whatever was asked, and feedback only shows the expected diagnosis and abnormal results. `npm run try:api` runs one mock examination in the terminal. No OpenAI calls are made.
-
-Patient first names are chosen by the app because Synthea's are placeholders. Sessions live in server memory and reset on restart. To use a real backend instead, set `NEXT_PUBLIC_API_BASE_URL` in `.env.local` and restart.
+The browser demo requires a server key. `npm run try:api` remains a separate offline tool with mock replies and spends no API credits. Sessions reset when the server restarts. To use another backend, set `NEXT_PUBLIC_API_BASE_URL` in `.env.local` and restart.
 
 ## Main files
 
@@ -59,3 +52,8 @@ Patient first names are chosen by the app because Synthea's are placeholders. Se
 - `app/layout.tsx`: page metadata and root layout
 - `lib/api/`: API contract types, HTTP client and the session engine with mock replies
 - `lib/server/`: dataset loader, AI patient and feedback (`llm-patient.ts`), OpenAI client and usage log (`openai.ts`), and the demo backend used by `app/api/sessions/`
+
+
+## Optional datasets
+
+**DDXPlus for case writing.** Download the two English JSON files from the [DDXPlus release](https://doi.org/10.6084/m9.figshare.22687585). Then run `python3 -m pulmonology_ds_creation.ddxplus_reference /path/to/release` from the repository root. This creates `data/ddxplus-reference.json` with symptom and antecedent questions grouped by reference condition. DDXPlus is CC BY 4.0. Use the report to check what students can reasonably ask about, with clinical review before adding facts to a synthetic case. The app does not import DDXPlus patient rows or send the reference questions to the patient model.

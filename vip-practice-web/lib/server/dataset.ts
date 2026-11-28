@@ -7,7 +7,43 @@ import type { LocalCase } from '../api/local-backend.ts';
 
 type Answer = { id: string; answer: string };
 type HardAnswer = { answer: string; history_answer_id: string; follow_up_question: string };
-type HistoryFile = { cases: { id: string; age: number; gender: string; history: Record<string, Answer[]> }[] };
+type RespiratoryVaccine = 'influenza' | 'covid_19' | 'pneumococcal' | 'pertussis';
+type RecordedImmunization = { system: 'CVX'; code: string; date: string; encounter_id: string };
+type SyntheaContext = {
+  encounter: { id: string; start: string; class?: string };
+  respiratory_immunizations?: Partial<Record<RespiratoryVaccine, RecordedImmunization>>;
+};
+type Demographics = {
+  birth_date: string | null;
+  full_name: string | null;
+  race: string | null;
+  ethnicity: string | null;
+  marital_status: string | null;
+};
+type ChartEntry = {
+  topic: string;
+  date: string;
+  detail: string;
+  result?: string;
+  status?: string;
+  resolved_on?: string;
+  documented_visits?: number;
+  prior_dates?: string[];
+  reaction?: string;
+  source: { table: string; encounter_id: string | null; code: string | null };
+};
+type HistoryFile = {
+  cases: {
+    id: string;
+    age: number;
+    gender: string;
+    history: Record<string, Answer[]>;
+    synthea_context?: SyntheaContext;
+    demographics?: Demographics;
+    chart_history?: ChartEntry[];
+    past_symptoms?: { age: number; symptoms: string[] }[];
+  }[];
+};
 type Result = { label: string; status: string; unit?: string; value: unknown };
 type AssessmentFile = { cases: { id: string; diagnosis: { description: string }; clinical_results: Record<string, Result> }[] };
 type HardFile = { cases: { id: string; hard_answers: Record<string, HardAnswer[]> }[] };
@@ -25,9 +61,42 @@ export type BankAnswer = {
 /** One clinical result from assessment.json, written as a readable sentence. */
 export type CaseTest = { key: string; label: string; text: string; abnormal: boolean };
 
-export type DatasetCase = LocalCase & { openingId: string; bank: BankAnswer[]; tests: CaseTest[] };
+export type DatasetCase = LocalCase & {
+  openingId: string;
+  bank: BankAnswer[];
+  tests: CaseTest[];
+  priorTests?: CaseTest[];
+  syntheaContext?: SyntheaContext;
+};
 
-// Synthea's placeholder names are "Sample Patient1" and so on, so the demo gives each patient a first name.
+const diagnosisAliases = [
+  /\basthma\w*\b/i,
+  /\b(COPD|chronic obstructive (?:pulmonary|lung|airway) disease|emphysema)\b/i,
+  /\bbronchitis\b/i,
+  /\b(cystic fibrosis|mucoviscidosis)\b/i,
+  /\b(cancer|carcinoma|malignan\w*|(?:pulmonary|lung) (?:tumou?r|neoplasm))\b/i,
+  /\b(pulmonary embol\w*|lung blood clot)\b/i,
+  /\b(COVID(?:-19)?|SARS-CoV-2)\b/i,
+  /\b(sleep apn[oe]+a|OSA)\b/i,
+  /\b(pneumonia)\b/i,
+];
+
+export function mentionsTargetDiagnosis(text: string, diagnosis: string): boolean {
+  const label = diagnosis.trim().toLowerCase();
+  return Boolean(label) && (text.toLowerCase().includes(label) ||
+    diagnosisAliases.some(pattern => pattern.test(diagnosis) && pattern.test(text)));
+}
+
+function describeHistory(entry: ChartEntry) {
+  const status = entry.status?.replace(/_/g, ' ');
+  const resolved = entry.resolved_on && `resolved ${entry.resolved_on}`;
+  const priorVisits = entry.documented_visits ? `recorded at ${entry.documented_visits} distinct prior visits` : null;
+  const dates = entry.prior_dates?.length ? `documented dates ${entry.prior_dates.join(', ')}` : null;
+  const reaction = entry.reaction ? `recorded reaction: ${entry.reaction}` : null;
+  return [entry.date, entry.detail, status, resolved, priorVisits, dates, reaction].filter(Boolean).join(' | ');
+}
+
+// Older cohorts lack a usable full name.
 const FIRST_NAMES = {
   female: ['Anna', 'Maria', 'Laura', 'Sophie', 'Julia', 'Emma', 'Clara', 'Lena', 'Sarah', 'Nina', 'Eva', 'Hannah'],
   male: ['Thomas', 'Lukas', 'David', 'Felix', 'Jonas', 'Daniel', 'Peter', 'Martin', 'Paul', 'Simon', 'Erik', 'Jan'],
@@ -86,7 +155,7 @@ export function loadDatasetCases(dir: string): DatasetCase[] {
     const opening = patient.history.complaint?.[0];
     if (!opening) throw new Error(`Patient ${patient.id} has no complaint answer`);
     const sex = patient.gender === 'F' ? 'female' : 'male';
-    const displayName = pickName(patient.id, sex);
+    const displayName = patient.demographics?.full_name?.trim() || pickName(patient.id, sex);
 
     const hardById = new Map(Object.values(hard.get(patient.id)?.hard_answers ?? {}).flat().map(item => [item.history_answer_id, item]));
     const bank: BankAnswer[] = Object.entries(patient.history).flatMap(([category, items]) => items.map(item => ({
@@ -96,6 +165,26 @@ export function loadDatasetCases(dir: string): DatasetCase[] {
       hardText: hardById.get(item.id)?.answer ?? null,
       followUpQuestion: hardById.get(item.id)?.follow_up_question ?? null,
     })));
+    const priorTests: CaseTest[] = [];
+    for (const [index, entry] of (patient.chart_history ?? []).entries()) {
+      const text = describeHistory(entry);
+      if (mentionsTargetDiagnosis(text, assessment.diagnosis.description)) continue;
+
+      const id = `chart-${index + 1}`;
+      bank.push({
+        id, category: entry.topic, text, hardText: null, followUpQuestion: null,
+      });
+      if (entry.result) {
+        priorTests.push({ key: id, label: `${entry.detail} on ${entry.date}`, text: entry.result, abnormal: false });
+      }
+    }
+
+    for (const [index, episode] of (patient.past_symptoms ?? []).entries()) {
+      const text = `At age ${episode.age}: ${episode.symptoms.join(', ')}`;
+      if (!mentionsTargetDiagnosis(text, assessment.diagnosis.description)) {
+        bank.push({ id: `symptom-${index + 1}`, category: 'past_symptoms', text, hardText: null, followUpQuestion: null });
+      }
+    }
     const tests: CaseTest[] = Object.entries(assessment.clinical_results).map(([key, result]) => ({
       key,
       label: result.label,
@@ -103,11 +192,12 @@ export function loadDatasetCases(dir: string): DatasetCase[] {
       abnormal: result.status === 'abnormal',
     }));
 
-    // The first complaint answer is the opening line; every other truthful answer can be a reply.
-    const easy = bank.filter(item => item.id !== opening.id).map(item => item.text);
+    // The mock responder draws from the interview answer bank after the opening line.
+    const easy = bank.filter(item => item.id !== opening.id && !/^(?:chart|symptom)-/.test(item.id)).map(item => item.text);
     const hardOnly = bank.flatMap(item => (item.hardText ? [item.hardText] : []));
     const abnormal = tests.filter(test => test.abnormal);
 
+    // A previous exam result has its own requested-test key and never goes into the dialogue prompt.
     return {
       caseId: patient.id,
       patient: { displayName, age: patient.age, sex },
@@ -116,10 +206,12 @@ export function loadDatasetCases(dir: string): DatasetCase[] {
       expectedDiagnosis: assessment.diagnosis.description,
       keyFindings: abnormal.length > 0
         ? abnormal.map(test => `${test.label}: ${test.text}`)
-        : ['No abnormal results: spirometry, vital signs, lung exam and chest CT were all normal.'],
+        : ['No abnormal findings in the current case’s recorded results.'],
       openingId: opening.id,
       bank,
       tests,
+      priorTests,
+      ...(patient.synthea_context ? { syntheaContext: patient.synthea_context } : {}),
     };
   });
 }
