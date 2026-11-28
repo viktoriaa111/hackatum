@@ -1,6 +1,6 @@
 # HackaTum — Avelios project context
 
-Recorded from the user's project brief on 2026-11-27. This file preserves context for future repository work; it does not describe implemented features.
+Updated on 2026-11-28. This file preserves the product brief, current implementation status, and open decisions for future repository work. It is documentation, not application configuration. See README.md and vip-practice-web/README.md for setup instructions.
 
 ## User's intended product
 
@@ -11,13 +11,14 @@ Recorded from the user's project brief on 2026-11-27. This file preserves contex
 - Students click End session, then submit their diagnosis and patient recommendations.
 - A separate evaluation chatbot assesses the submission and provides actionable feedback on weaknesses. The initial proposal mentions feedback below 100% accuracy; this scoring approach remains subject to review.
 - The user requested candid feasibility and realism feedback before incorporating the proposal into README.md.
-- Compare the plan against the HackaTum — Avelios presentation once available.
+- Keep the implementation aligned with the HackaTum — Avelios challenge presentations.
 
 ## Recommendations pending agreement
 
 - Start with easy and hard, one clinical area, and a few curated cases. Medium is feasible but optional.
 - Keep clinical facts fixed across difficulty levels; vary organization, vocabulary, spontaneous disclosure, and the need for follow-up. Hard must remain answerable and must not equate low health literacy with low intelligence.
-- Treat Synthea as a record generator, not a ready-made conversational patient or validated teaching-case library. Add reviewed symptom narratives, timelines, relevant negatives, and assessment rubrics.
+- Use Synthea records and its separate symptom export where available. Verify symptom coverage in the downloaded archive; add and label reviewed narrative details only where needed.
+- Select one patient episode and simulation date. Keep relevant prior history, medications, allergies, and observations; exclude unrelated administrative data. Normalize dates and units, preserve source references, and treat missing data as unknown rather than a negative finding.
 - Freeze the case at the encounter being simulated. Prevent access to future diagnoses, outcomes, and treatments that reveal the answer.
 - Separate patient-visible facts from the hidden diagnosis and grading rubric. Enforce these boundaries in application code.
 - Use an existing pretrained model with structured prompts; custom model training is outside the proposed MVP.
@@ -25,9 +26,19 @@ Recorded from the user's project brief on 2026-11-27. This file preserves contex
 - Cite transcript evidence for feedback. Describe demonstrated omissions rather than claiming to know what knowledge a student lacks. Permit reasonable alternative diagnoses and acknowledge insufficient evidence.
 - Prioritize clinical review, consistency, reproducible grading, and a reliable end-to-end demonstration over more difficulty modes.
 
-## Verified repository and source status
+## Current repository status
 
-- README.md contained only `# hackatum` when inspected.
-- No presentation was found in the repository; the connected ChatGPT Space listing returned no accessible Spaces. Alignment has not been verified. Request the deck in this folder or as an attachment.
-- Synthea's official repository describes synthetic longitudinal health records, disease modules, and FHIR/CSV exports: https://github.com/synthetichealth/synthea
-- No app implementation or clinical validation has been inspected or completed in this task.
+- `synthea.py` downloads a static CSV ZIP or imports a local archive, validates basic structure, and previews patient-linked records. It does not yet select a clinical episode or prepare chatbot case data.
+- No downloaded `data/` directory was present in this checkout when inspected. Actual dataset quality and symptom coverage remain unverified.
+- `vip-practice-web/` contains a Next.js/React/TypeScript demo with specialty selection, Easy/Hard interview modes, diagnosis submission, feedback, and a demo profile.
+- Patient replies and diagnosis checks use local keyword matching in `vip-practice-web/lib/patient.ts`. There is no connected LLM, Synthea integration, backend session service, or persistent storage; sessions reset on refresh.
+- Only Pulmonology is selectable, but the current demo case expects stable angina. Specialty/case alignment and reliable assessment remain open work.
+- README.md currently lists voice conversations, hints, learning goals, and examination history as out of scope. Earlier voice-demo backlog proposals need reconciliation with this scope before implementation.
+- The Avelios presentation PDFs are available in the parent workspace folder, outside this repository.
+- Clinical validation has not been established. Recommended next step: prepare three filtered, reviewed cases before connecting patient dialogue and assessment.
+
+## Synthea references
+
+- Project: https://github.com/synthetichealth/synthea
+- CSV tables: https://github.com/synthetichealth/synthea/wiki/CSV-File-Data-Dictionary
+- Separate symptom export: https://github.com/synthetichealth/synthea/wiki/Symptoms-Export
