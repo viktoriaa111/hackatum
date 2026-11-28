@@ -61,12 +61,13 @@ The patient answers only from the facts in its case. The model picks the answer 
 | asks for the diagnosis, or whether the patient has a named disease | "Shouldn't you tell me?" |
 | writes something unclear, illogical or unrelated to the consultation | "I don't understand the question." |
 | asks a sensible question that the case doesn't cover | "I don't know." |
+| asks a yes/no question that the case doesn't cover | "I don't want to disclose this information." |
 
 In Hard mode, a vague question ("Tell me more") gets the vague Hard-mode version of the matching fact, so the student has to ask more precisely. A precise question gets the fact itself.
 
 ## Clinical results
 
-The student can request an examination or test in a normal message, for example "Can we check your vital signs and do spirometry?". The patient acknowledges it, and the turn response lists the results in `results`, copied from the case record. Available tests: spirometry, temperature, heart rate, respiratory rate, oxygen saturation, lung exam, sweat chloride, chest CT and lung biopsy (pathology). A test that the case doesn't have returns one `results` entry with `test: "unavailable"`.
+The student can request an examination or test in a normal message, for example "Can we check your vital signs and do spirometry?". The patient acknowledges it, and the turn response lists the results in `results`, copied from the case record. Results appear only for examinations the student names explicitly: a general request ("Can we run some tests?", "Show me your results") returns no `results` and the patient asks which examination is meant. Available tests: spirometry, temperature, heart rate, respiratory rate, oxygen saturation, lung exam, sweat chloride, chest CT and lung biopsy (pathology). A test that the case doesn't have returns one `results` entry with `test: "unavailable"`.
 
 ## Routes
 

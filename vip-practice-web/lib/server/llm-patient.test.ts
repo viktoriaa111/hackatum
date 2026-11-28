@@ -79,10 +79,30 @@ test('identity, uncertainty and diagnosis deflection use generated language, wit
   const { ask } = await start('hard', chat);
   assert.equal((await ask('How old are you?')).patient.text, 'I turned 53 this year.');
   assert.equal((await ask('Could it be asthma?')).patient.text, 'I came in to find that out.');
-  assert.equal((await ask('Any medicines?')).patient.text, 'I can’t remember the names of any tablets.');
+  assert.equal((await ask('Which medicines do you take?')).patient.text, 'I can’t remember the names of any tablets.');
   assert.equal((await ask('What is the capital of France?')).patient.text, 'This is not on topic.');
   assert.equal((await ask('???')).patient.text, 'This is not on topic.');
   assert.equal(requests.length, 4);
+});
+
+test('a yes/no question the case does not cover gets a refusal instead of a guess or an unknown', async () => {
+  const { chat } = fakeChat(
+    output({ intent: 'unknown', reply: 'I don’t know if I have pets.' }),
+    output({ intent: 'unknown', reply: 'I’m not sure.' }),
+    output({ intent: 'unknown', reply: 'I’m not sure.' }),
+    output({ intent: 'unknown', reply: 'I don’t remember what my job involved.' }),
+    output({ answer_ids: [], reply: 'Yes, two daughters.' }),
+    output({ answer_ids: ['exposures-1'], reply: 'No, I’ve never smoked.' }),
+  );
+  const { ask } = await start('easy', chat);
+  const pets = await ask('Do you have any pets?');
+  assert.equal(pets.patient.text, 'I don’t want to disclose this information.');
+  assert.equal((await ask('So, have you travelled abroad recently?')).patient.text, 'I don’t want to disclose this information.');
+  assert.equal((await ask('Any allergies?')).patient.text, 'I don’t want to disclose this information.');
+  assert.equal((await ask('What did your job involve?')).patient.text, 'I don’t remember what my job involved.');
+  // A grounded-looking answer with no case fact behind it is also refused for a yes/no question.
+  assert.equal((await ask('Do you have kids')).patient.text, 'I don’t want to disclose this information.');
+  assert.equal((await ask('Do you smoke?')).patient.text, 'No, I’ve never smoked.');
 });
 
 test('discards an ungrounded history response or a diagnosis leak', async () => {
@@ -235,11 +255,31 @@ test('a vital follow-up returns the same current measurement as the panel, with 
   assert.equal(requests.length, 0);
 });
 
-test('a request for earlier records shows dated results and a vague exam request asks for clarification', async () => {
+test('a request for earlier records asks which examination, and a vague exam request asks for clarification', async () => {
   const { chat, requests } = fakeChat();
   const { ask } = await start('easy', chat);
   const prior = await ask('Do you have any previous medical records to show me');
-  assert.deepEqual(prior.results.map(result => result.test), ['chart-1']);
+  assert.deepEqual(prior.results, []);
+  assert.equal(prior.patient.text, 'Which earlier examination would you like to see?');
   assert.match((await ask('do ou have any examinations?')).patient.text, /before.*now/);
   assert.equal(requests.length, 0);
+});
+
+test('results are shown only for examinations the student names explicitly', async () => {
+  const { chat } = fakeChat(
+    output({ intent: 'tests', tests: ['spirometry', 'temperature'], reply: 'Sure.' }),
+    output({ intent: 'tests', tests: ['spirometry'], reply: 'Okay, go ahead.' }),
+    output({ intent: 'tests', tests: [], reply: 'Okay.' }),
+    output({ intent: 'tests', tests: ['chest_ct'], reply: 'Okay.' }),
+    output({ intent: 'tests', tests: ['spirometry', 'chest_ct'], reply: 'Sure.' }),
+  );
+  const { ask } = await start('easy', chat);
+  const generic = await ask('Can we run some tests?');
+  assert.deepEqual(generic.results, []);
+  assert.equal(generic.patient.text, 'Which examination would you like to do?');
+  assert.deepEqual((await ask('Let’s do that test again.')).results, []);
+  assert.deepEqual((await ask('Can I see your results please?')).results, []);
+  assert.deepEqual((await ask('Can I listen to your chest?')).results, []);
+  const both = await ask('Can we do spirometry and a chest CT?');
+  assert.deepEqual(both.results.map(result => result.test), ['spirometry', 'chest_ct']);
 });
