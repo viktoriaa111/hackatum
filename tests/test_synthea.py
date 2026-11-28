@@ -89,6 +89,8 @@ class PulmonologyExportTest(unittest.TestCase):
             "age": 37,
             "gender": "F",
             "history": HISTORY,
+            "past_symptoms": [],
+            "chart_history": [],
         }])
         self.assertNotIn("hard_answers", assessments[0])
         self.assertEqual(context, [{"id": "p1", "hard_answers": self.hard_answers}])
@@ -313,7 +315,7 @@ class PulmonologyExportTest(unittest.TestCase):
             "lung-pathology": "Lung biopsy confirms invasive adenocarcinoma.",
         })
 
-        self.assertEqual(set(patients[0]), {"id", "age", "gender", "history"})
+        self.assertEqual(set(patients[0]), {"id", "age", "gender", "history", "past_symptoms", "chart_history"})
         self.assertNotIn("254637007", json.dumps(patients))
         assessment = assessments[0]
         self.assertEqual(assessment["diagnosis"]["code"], "254637007")

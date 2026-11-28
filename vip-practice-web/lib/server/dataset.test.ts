@@ -15,6 +15,10 @@ function makeDataset() {
   writeJson(dir, 'patients.json', [
     {
       id: 'p-asthma', age: 53, gender: 'F',
+      chart_history: [
+        { topic: 'prior_result', date: '2025-03-01', detail: 'Peak flow', result: '315 L/min', source: { table: 'observations', encounter_id: 'e1', code: 'x' } },
+        { topic: 'ongoing_condition', date: '2024-04-01', detail: 'Asthma', source: { table: 'conditions', encounter_id: 'e2', code: 'y' } },
+      ],
       history: {
         complaint: answers('complaint', 'I get out of breath more easily than I used to.', 'Stairs are harder lately.'),
         courses: answers('courses', 'It started 3 months ago.', 'It fades on its own.'),
@@ -90,5 +94,14 @@ test('a patient with only normal results gets a clear key finding', () => {
   const bronchitis = loadDatasetCases(makeDataset()).find(item => item.caseId === 'p-bronchitis');
   assert.equal(bronchitis?.patient.sex, 'male');
   assert.deepEqual(bronchitis?.answers.hard, ['Talking makes it worse.']);
-  assert.match(bronchitis?.keyFindings[0] ?? '', /^No abnormal results/);
+  assert.match(bronchitis?.keyFindings[0] ?? '', /^No abnormal findings/);
+});
+
+test('keeps prior results available as chart requests and filters the target diagnosis out of history', () => {
+  const asthma = loadDatasetCases(makeDataset()).find(item => item.caseId === 'p-asthma');
+  assert.deepEqual(asthma?.priorTests, [
+    { key: 'chart-1', label: 'Peak flow on 2025-03-01', text: '315 L/min', abnormal: false },
+  ]);
+  assert.match(asthma?.bank.find(item => item.id === 'chart-1')?.text ?? '', /Peak flow/);
+  assert.doesNotMatch(JSON.stringify(asthma?.bank), /315 L\/min|Asthma/);
 });
