@@ -1,13 +1,13 @@
 # VIP Practice web
 
-A separate Next.js App Router, React, and TypeScript version of the VIP Practice SwiftUI demo. The iPhone project is unchanged.
+Next.js App Router, React, and TypeScript prototype for patient interview practice.
 
 ## Run locally
 
-Use Node.js 22 or newer. In Terminal:
+Use Node.js 22 or newer. From the repository root:
 
 ```sh
-cd /Users/viktoria/Documents/ChatGPT/Hackatum/vip-practice-web
+cd vip-practice-web
 npm install
 npm run dev
 ```

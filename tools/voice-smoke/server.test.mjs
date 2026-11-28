@@ -9,8 +9,8 @@ async function setup(t, options) {
   const url = 'http://127.0.0.1:3210';
   t.after(() => app.hangup());
   // Exercise the real HTTP request handler without network or listening sockets.
-  const call = (path, method, origin = url) => new Promise(resolve => {
-    const req = Readable.from([sdp]);
+  const call = (path, method, origin = url, payload = sdp) => new Promise(resolve => {
+    const req = Readable.from([payload]);
     Object.assign(req, { method, url: path, headers: {
       host: '127.0.0.1:3210', origin, 'content-type': 'application/sdp',
     } });
@@ -22,7 +22,7 @@ async function setup(t, options) {
     app.server.emit('request', req, res);
   });
   const post = (path = '/session', origin = url) => call(path, 'POST', origin);
-  return { post, get: path => call(path, 'GET') };
+  return { post, get: path => call(path, 'GET'), diagnostic: (body, origin = url) => call('/diagnostics', 'POST', origin, JSON.stringify(body)) };
 }
 
 test('offline mode blocks paid calls and never exposes the key', async t => {
@@ -87,4 +87,58 @@ test('stopping while setup is pending hangs up the eventual call', async t => {
   await post('/stop'); release();
   while (!hungUp) await new Promise(resolve => setImmediate(resolve));
   assert.equal((await pending).status, 409);
+});
+
+
+test('diagnostics save only approved metadata and reject other origins', async t => {
+  const entries = [];
+  const { diagnostic } = await setup(t, { record: async entry => entries.push(entry) });
+  const result = await diagnostic({ event: 'response', totalTokens: 132, status: 'completed', key: 'private', text: 'private conversation', errorName: 'sk-secret' });
+  assert.equal(result.status, 200);
+  assert.equal(entries[0].totalTokens, 132);
+  assert.equal(entries[0].status, 'completed');
+  assert.ok(!JSON.stringify(entries).includes('private'));
+  assert.ok(!JSON.stringify(entries).includes('sk-secret'));
+  assert.equal((await diagnostic({ event: 'response' }, 'https://other.example')).status, 403);
+  assert.equal((await diagnostic({ event: 'unknown' })).status, 400);
+  assert.equal(entries.length, 1);
+});
+
+
+test('all four profiles select their voice, short sample instructions, token cap and usage labels', async t => {
+  const expected = [
+    ['woman-under-50', 'marin', '35-year-old', 'feminine'],
+    ['woman-50-plus', 'shimmer', '65-year-old', 'feminine'],
+    ['man-under-50', 'ash', '35-year-old', 'masculine'],
+    ['man-50-plus', 'cedar', '65-year-old', 'masculine'],
+  ];
+  for (const [id, voice, age, delivery] of expected) {
+    const entries = [];
+    const { post, diagnostic } = await setup(t, { live: true, key: 'test', record: async entry => entries.push(entry), request: async (url, options) => {
+      if (url.endsWith('/hangup')) return new Response(null);
+      const session = JSON.parse(options.body.get('session'));
+      assert.equal(session.audio.output.voice, voice);
+      assert.equal(session.max_output_tokens, 128);
+      assert.ok(session.instructions.includes(age));
+      assert.ok(session.instructions.includes(delivery));
+      assert.ok(session.instructions.includes("Hello, I've had a cough for a few days."));
+      return new Response(sdp, { status: 201, headers: { location: '/v1/realtime/calls/rtc_test' } });
+    } });
+    assert.equal((await post('/session?profile=' + id)).status, 200);
+    await diagnostic({ event: 'response', responseId: 'resp_123', outputAudioTokens: 69, inputTextTokens: 45 });
+    assert.equal(entries[0].profile, id);
+    assert.equal(entries[0].voice, voice);
+    assert.equal(entries[1].responseId, 'resp_123');
+    assert.equal(entries[1].outputAudioTokens, 69);
+    assert.equal(entries[1].model, 'gpt-realtime-mini');
+  }
+});
+
+test('unknown profiles fail before spending or reserving the live attempt', async t => {
+  let calls = 0;
+  const { post } = await setup(t, { live: true, key: 'test', request: async () => { calls++; return new Response(null, { status: 429 }); } });
+  assert.equal((await post('/session?profile=unknown')).status, 400);
+  assert.equal(calls, 0);
+  assert.equal((await post('/session')).status, 502);
+  assert.equal(calls, 1);
 });

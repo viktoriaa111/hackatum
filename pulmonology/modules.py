@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-from pulmonology_additional import ADDITIONAL_SCENARIOS
-from pulmonology_evidence import CLINICAL_FIELDS, LUNG_CANCER_CODES
+from .scenarios import ADDITIONAL_SCENARIOS
+from .evidence import CLINICAL_FIELDS, LUNG_CANCER_CODES
 
 
 @dataclass(frozen=True)

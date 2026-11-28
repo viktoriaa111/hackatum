@@ -1,6 +1,6 @@
 import unittest
 
-from pulmonology_evidence import checked_clinical_results
+from pulmonology.evidence import checked_clinical_results
 
 
 def observation(value, units=""):

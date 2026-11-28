@@ -2,6 +2,34 @@
 
 Practice interviewing synthetic patients and interpreting the findings for each case. The expanded cohort contains five adults each with asthma, COPD, acute bronchitis, cystic fibrosis, or lung cancer.
 
+## Repository map
+
+| Path | Purpose |
+| --- | --- |
+| `vip-practice-web/` | Browser demo; currently uses hardcoded patient replies |
+| `synthea.py` | CLI for cohort generation, filtering, and case inspection |
+| `pulmonology/` | Authored scenarios, Synthea module construction, and evidence validation |
+| `tests/` | Python tests for data preparation |
+| `tools/voice-smoke/` | Standalone one-turn voice diagnostic with offline checks |
+| `data/` | Generated local datasets, excluded from Git |
+| `PROJECT_CONTEXT.md` | Product intent, implementation status, and open decisions |
+| `AGENTS.md` | Shared rules for coding agents |
+
+The generated cases are not yet connected to the browser demo. See the
+[voice test instructions](tools/voice-smoke/README.md) for the separate API diagnostic.
+
+## Offline checks
+
+From the repository root:
+
+```sh
+python3 -m unittest discover -s tests
+node --test tools/voice-smoke/server.test.mjs
+```
+
+For frontend checks, run `npm test` and `npm run typecheck` inside
+`vip-practice-web/` after installing its dependencies. These checks do not use OpenAI credits.
+
 ## Start the web app
 
 From the repository root, run these commands with Node.js 22 or later.
@@ -79,5 +107,5 @@ The uncomplicated bronchitis cases use vital signs and lung exams to make pneumo
 1. Out of scope: Personalized learning goals
 Add a “Learning goals” tab that collects missed interview details and suggested topics to review after each examination. Students can mark items as completed and use them to guide future practice.
 2. Hints when stuck: Offer a small prompt, such as “What else would you ask about the patient’s breathing?”
-3. Voice conversations: Let students speak with the virtual patient to practice a more natural consultation.
+3. Integrated voice conversations: A standalone diagnostic exists in `tools/voice-smoke/`; integrating voice into the interview UI remains pending. Customer priority is low response latency.
 4. Examination history: Save previous cases, feedback, and learning goals so students can revisit them.

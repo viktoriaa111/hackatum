@@ -13,8 +13,8 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pulmonology_evidence import CLINICAL_FIELDS, checked_clinical_results
-from pulmonology_modules import DIAGNOSIS_CODES, HISTORY_FIELDS, build_module
+from pulmonology.evidence import CLINICAL_FIELDS, checked_clinical_results
+from pulmonology.modules import DIAGNOSIS_CODES, HISTORY_FIELDS, build_module
 
 
 REPO_DIR = Path(__file__).resolve().parent
