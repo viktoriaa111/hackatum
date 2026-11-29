@@ -4,14 +4,18 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import { ApiError, type InterviewApi } from '../api/client.ts';
 import { createLocalApi } from '../api/local-backend.ts';
-import { hasDataset, loadDatasetCases } from './dataset.ts';
+import type { CaseDraft, CaseSummary } from '../api/contract.ts';
+import { caseToDraft, loadCustomCases, saveCustomCase, summarize, validateDraft } from './custom-cases.ts';
+import { hasDataset, loadDatasetCases, type DatasetCase } from './dataset.ts';
 import { createLlmResponder } from './llm-patient.ts';
 import { createOpenAiChat } from './openai.ts';
 
 /** Fast, inexpensive, and reliable with JSON schemas. Override with OPENAI_MODEL. */
 export const DEFAULT_MODEL = 'gpt-4.1-mini';
 
-type Backend = { api: InterviewApi; settings: string };
+// Bump when the Backend shape changes, so a running dev server rebuilds instead of reusing an old object.
+const BACKEND_VERSION = 2;
+type Backend = { api: InterviewApi; settings: string; dir: string; cases: DatasetCase[]; customIds: Set<string> };
 
 // Kept on globalThis so every route file shares one set of sessions, even in development.
 const store = globalThis as typeof globalThis & { __vipDemoBackend?: Backend };
@@ -43,25 +47,56 @@ function getBackend(): Backend {
   }
   const model = process.env.OPENAI_MODEL?.trim() || DEFAULT_MODEL;
   // Rebuild when the dataset is regenerated or the key or model changes (sessions in progress are dropped).
-  const settings = [dir, statSync(path.join(dir, 'patients.json')).mtimeMs,
+  const settings = [BACKEND_VERSION, dir, statSync(path.join(dir, 'patients.json')).mtimeMs,
     statSync(path.join(dir, 'assessment.json')).mtimeMs, model, apiKey.slice(-6)].join('|');
   if (store.__vipDemoBackend?.settings === settings) return store.__vipDemoBackend;
 
-  const cases = loadDatasetCases(dir);
+  const generated = loadDatasetCases(dir);
+  const custom = loadCustomCases(dir);
+  // One shared list: cases saved later are pushed here and join the random choice.
+  const cases = [...generated, ...custom];
   const api = createLocalApi(cases, {
     delayMs: 0,
     replySource: 'llm',
     responder: createLlmResponder(createOpenAiChat({ apiKey, model, logFile: usageLogFile() })),
   });
-  console.log(`Demo backend: ${cases.length} Synthea patients from ${dir}; replies: AI (${model})`);
-  store.__vipDemoBackend = { api, settings };
+  console.log(`Demo backend: ${generated.length} Synthea patients and ${custom.length} teacher cases from ${dir}; replies: AI (${model})`);
+  store.__vipDemoBackend = { api, settings, dir, cases, customIds: new Set(custom.map(item => item.caseId)) };
   return store.__vipDemoBackend;
+}
+
+/** Teacher cases first (newest first), then the generated patients. */
+export function listCases(): CaseSummary[] {
+  const { cases, customIds } = getBackend();
+  const custom = cases.filter(item => customIds.has(item.caseId)).reverse().map(item => summarize(item, true));
+  return [...custom, ...cases.filter(item => !customIds.has(item.caseId)).map(item => summarize(item, false))];
+}
+
+/** The editable facts of any case, as a starting point for a new one. */
+export function getCaseDraft(caseId: string): CaseDraft {
+  const found = getBackend().cases.find(item => item.caseId === caseId);
+  if (!found) throw new ApiError('invalid_request', 'No case exists with this ID.', false, 404);
+  return caseToDraft(found);
+}
+
+/** Checks and saves a teacher's case; it can be practised right away. */
+export function createCase(body: unknown): CaseSummary {
+  const backend = getBackend();
+  const created = saveCustomCase(backend.dir, validateDraft(body));
+  backend.cases.push(created);
+  backend.customIds.add(created.caseId);
+  return summarize(created, true);
 }
 
 /** Runs one API call and turns the result or error into a contract response. */
 export async function respond(call: (api: InterviewApi) => Promise<unknown>, successStatus = 200): Promise<Response> {
+  return respondWith(() => call(getBackend().api), successStatus);
+}
+
+/** Like respond, for calls that don't go through the interview API. */
+export async function respondWith(call: () => unknown, successStatus = 200): Promise<Response> {
   try {
-    return Response.json(await call(getBackend().api), { status: successStatus });
+    return Response.json(await call(), { status: successStatus });
   } catch (error) {
     if (error instanceof ApiError && error.status) {
       return Response.json({ error: { code: error.code, message: error.message, retryable: error.retryable } }, { status: error.status });

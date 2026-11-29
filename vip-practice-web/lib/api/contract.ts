@@ -23,8 +23,8 @@ export type PatientReply = {
 /** One clinical result the student asked for during the interview, such as spirometry. */
 export type TestResult = { test: string; label: string; text: string };
 
-// POST /sessions — the backend picks a random case.
-export type CreateSessionRequest = { difficulty: Difficulty };
+// POST /sessions — the backend picks a random case, or the case with caseId (from the case creator).
+export type CreateSessionRequest = { difficulty: Difficulty; caseId?: string };
 export type CreateSessionResponse = {
   sessionId: string;
   status: 'active';
@@ -87,6 +87,51 @@ export type AssessmentResponse = {
   submittedAt: string;
   feedback: Feedback;
 };
+
+// Case creator (demo backend). These responses include the diagnosis: they are for teachers, not the student flow.
+/** The patient facts a teacher can edit. Keys of `tests` come from caseTests; a blank or missing test is unavailable. */
+export type CaseDraft = {
+  displayName: string;
+  age: number;
+  sex: 'female' | 'male';
+  diagnosis: string;
+  complaint: { easy: string; hard: string };
+  facts: { category: string; text: string; hardText: string }[];
+  tests: Record<string, { text: string; abnormal: boolean }>;
+};
+// GET /cases
+export type CaseSummary = { caseId: string; displayName: string; age: number; sex: 'female' | 'male'; diagnosis: string; custom: boolean };
+export type CaseListResponse = { cases: CaseSummary[] };
+// GET /cases/{caseId} returns a CaseDraft. POST /cases takes a CaseDraft and returns the new CaseSummary.
+
+/** The examinations a case can have, in the order the case creator shows them. */
+export const caseTests = [
+  { key: 'spirometry', label: 'Spirometry' },
+  { key: 'temperature', label: 'Temperature' },
+  { key: 'heart_rate', label: 'Heart rate' },
+  { key: 'respiratory_rate', label: 'Respiratory rate' },
+  { key: 'oxygen_saturation', label: 'Oxygen saturation' },
+  { key: 'lung_exam', label: 'Lung exam' },
+  { key: 'sweat_chloride', label: 'Sweat chloride' },
+  { key: 'chest_ct', label: 'Chest CT' },
+  { key: 'lung_pathology', label: 'Lung pathology' },
+] as const;
+
+/** Fact topics. The first six match the generated cases. */
+export const factCategories = [
+  { key: 'courses', label: 'How it developed' },
+  { key: 'triggers', label: 'Triggers' },
+  { key: 'impacts', label: 'Daily life' },
+  { key: 'exposures', label: 'Smoking and exposures' },
+  { key: 'associated', label: 'Other symptoms' },
+  { key: 'medication', label: 'Medication' },
+  { key: 'allergy', label: 'Allergies' },
+  { key: 'past_illness', label: 'Past illnesses' },
+  { key: 'family_history', label: 'Family history' },
+  { key: 'social', label: 'Work and home' },
+] as const;
+
+export const caseLimits = { nameMaxChars: 60, diagnosisMaxChars: 120, textMaxChars: 500, testMaxChars: 400, maxFacts: 40 } as const;
 
 // Errors
 export type ApiErrorCode =

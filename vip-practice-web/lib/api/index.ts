@@ -3,7 +3,7 @@
 // with AI-generated replies (lib/server/demo-backend.ts).
 // Set NEXT_PUBLIC_API_BASE_URL (for example in .env.local) to use the real backend, then restart `npm run dev`.
 
-import { createHttpApi, type InterviewApi } from './client.ts';
+import { createHttpApi, createHttpCaseApi, type CaseApi, type InterviewApi } from './client.ts';
 
 // Next.js inlines this at build time, so it must be written out in full here.
 const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -13,5 +13,8 @@ export const usingDemoBackend = !baseUrl;
 
 export const api: InterviewApi = createHttpApi(baseUrl || '/api');
 
-export { ApiError, type InterviewApi } from './client.ts';
+/** The case creator's calls. Only the demo backend serves them, so the creator is hidden otherwise. */
+export const caseApi: CaseApi = createHttpCaseApi(baseUrl || '/api');
+
+export { ApiError, type CaseApi, type InterviewApi } from './client.ts';
 export * from './contract.ts';

@@ -61,12 +61,13 @@ The patient answers only from the facts in its case. The model picks the answer 
 | asks for the diagnosis, or whether the patient has a named disease | "Shouldn't you tell me?" |
 | writes something unclear, illogical or unrelated to the consultation | "I don't understand the question." |
 | asks a sensible question that the case doesn't cover | "I don't know." |
+| asks a yes/no question that the case doesn't cover | "I don't want to disclose this information." |
 
 In Hard mode, a vague question ("Tell me more") gets the vague Hard-mode version of the matching fact, so the student has to ask more precisely. A precise question gets the fact itself.
 
 ## Clinical results
 
-The student can request an examination or test in a normal message, for example "Can we check your vital signs and do spirometry?". The patient acknowledges it, and the turn response lists the results in `results`, copied from the case record. Available tests: spirometry, temperature, heart rate, respiratory rate, oxygen saturation, lung exam, sweat chloride, chest CT and lung biopsy (pathology). A test that the case doesn't have returns one `results` entry with `test: "unavailable"`.
+The student can request an examination or test in a normal message, for example "Can we check your vital signs and do spirometry?". The patient acknowledges it, and the turn response lists the results in `results`, copied from the case record. Results appear only for examinations the student names explicitly: a general request ("Can we run some tests?", "Show me your results") returns no `results` and the patient asks which examination is meant. Available tests: spirometry, temperature, heart rate, respiratory rate, oxygen saturation, lung exam, sweat chloride, chest CT and lung biopsy (pathology). A test that the case doesn't have returns one `results` entry with `test: "unavailable"`.
 
 ## Routes
 
@@ -77,6 +78,9 @@ The student can request an examination or test in a normal message, for example 
 | `GET` | `/sessions/{sessionId}/audio/{replyId}` | Stream the spoken reply |
 | `POST` | `/sessions/{sessionId}/end` | End the interview |
 | `POST` | `/sessions/{sessionId}/assessment` | Submit the working diagnosis, rationale and next step, and get feedback |
+| `GET` | `/cases` | Case creator (demo backend): list every case with its diagnosis, teacher cases first |
+| `GET` | `/cases/{caseId}` | Case creator: the editable facts of one case, to start a new case from it |
+| `POST` | `/cases` | Case creator: save a teacher's case; it joins the random patient pool |
 
 ### `POST /sessions`
 
@@ -85,6 +89,8 @@ Request:
 ```json
 { "difficulty": "hard" }
 ```
+
+Optional `caseId` starts the interview with that case instead of a random one (used by **Practice this case** in the case creator). An unknown ID returns `400 invalid_request`.
 
 Response `201`. `patient` holds only the information shown in the interview header. `opening` is the patient's first line, which the browser plays before the student asks anything.
 
@@ -236,3 +242,21 @@ These states exist only in the browser and need no API calls.
 1. **Audio format:** Will TTS audio come as a URL served by the backend or as a `data:` URL, and in which format (for example MP3)?
 2. **Hosting:** Which port will the backend use, and will it enable CORS, or should the web app proxy requests to it?
 3. **Word timings:** Does your TTS service return the start time of each word? If it does, we can add an optional field for exact word-by-word sync. Without it, the frontend estimates the timing from playback progress.
+
+## Case creator
+
+The demo backend lets teachers build cases from the same parameters as the generated patients. The `/cases` responses include the diagnosis, so only the teacher screen calls them; the student flow still never receives it before the feedback.
+
+`POST /cases` body (`CaseDraft` in `lib/api/contract.ts`):
+
+```json
+{
+  "displayName": "Greta", "age": 67, "sex": "female",
+  "diagnosis": "Chronic obstructive lung disease",
+  "complaint": { "easy": "I get breathless on the stairs.", "hard": "Stairs are hard lately." },
+  "facts": [{ "category": "exposures", "text": "I smoked for forty years.", "hardText": "" }],
+  "tests": { "spirometry": { "text": "FEV₁/FVC 0.55 after bronchodilator.", "abnormal": true } }
+}
+```
+
+Name, diagnosis and the Easy complaint are required. Fact topics come from `factCategories`, test keys from `caseTests`; blank facts and tests are dropped, and a missing test is unavailable in the interview. Response `201`: `{ "caseId", "displayName", "age", "sex", "diagnosis", "custom": true }`. Saved cases are stored in `custom-cases.json` in the data directory.

@@ -7,6 +7,7 @@ import { mentionsTargetDiagnosis, type CaseTest, type DatasetCase } from './data
 import type { ChatClient } from './openai.ts';
 
 const OFF_TOPIC_REPLY = 'This is not on topic.';
+const WITHHELD_REPLY = 'I don’t want to disclose this information.';
 const INTENTS = ['answer', 'tests', 'identity', 'diagnosis', 'unknown', 'clarify', 'greeting', 'off_topic'] as const;
 type Intent = (typeof INTENTS)[number];
 type TurnOutput = { intent: Intent; answer_ids: string[]; tests: string[]; vague: boolean; reply: string };
@@ -21,9 +22,9 @@ const TURN_INSTRUCTIONS = `You are the patient in a simulated medical interview.
 Return intent, answer_ids, tests, vague and reply:
 - answer: interview/history question, including family history, prior illness, medicines, allergies, past exams, and questions that use earlier context. Select IDs that actually answer each relevant part. A fact used in an earlier reply can be used again for clarification. For recurring problems, say what the dated records support. Distinct visits alone do not establish separate episodes or a regular frequency. A historical symptom describes an earlier period only. When asked when today's cough began, distinguish the cough from a change in mucus or a different past cough. For a prior visit question, report a connection to today's symptom only if a case fact establishes it. If a connection isn't documented, acknowledge that specific gap without guessing. A question about which examinations are available is a test or clarification question, never a cue to recount symptoms. Say whether a medication is current or past when the record supports that, and distinguish a prescription from actually taking it.
 - identity: answer name, age or recorded sex using the patient profile, with no IDs.
-- tests: student asks to perform an exam, order a test or see a chart result. Select only the requested keys from the investigation list. Match modality and timing exactly: an X-ray is different from a CT, and a previous test is different from ordering one now. If unavailable, leave tests empty. Acknowledge the request in everyday language. If the student also asks a history question, answer it and cite the relevant facts. If the student requests a comparison, select the matching result keys for each dated test, usually the two latest unless they specify dates. For a direct present-tense vital request, use the current visit's keys and do not mention older measurements. In a test-only turn do not add symptom history. Never narrate or invent test values. The chart handles those.
+- tests: student asks to perform an exam, order a test or see a chart result. Select only keys for examinations the student names explicitly in the newest message, such as spirometry, temperature or chest CT. A general request ("run some tests", "show me your results") or a reference like "that test" names no examination: use clarify and ask which examination they mean. Match modality and timing exactly: an X-ray is different from a CT, and a previous test is different from ordering one now. If unavailable, leave tests empty. Acknowledge the request in everyday language. If the student also asks a history question, answer it and cite the relevant facts. If the student requests a comparison, select the matching result keys for each dated test, usually the two latest unless they specify dates. For a direct present-tense vital request, use the current visit's keys and do not mention older measurements. In a test-only turn do not add symptom history. Never narrate or invent test values. The chart handles those.
 - diagnosis: the student asks you to confirm or guess the diagnosis of today's complaint. Respond naturally as a patient who doesn't know yet. A question about a previously diagnosed condition or a family member is a history question.
-- unknown: a relevant question whose answer you don't know from this case. Be specific about what you don't remember or haven't been told. Treat unrecorded facts as unknown. Never turn a gap into a negative answer. In a multipart question, answer the supported parts and acknowledge any remaining unknowns.
+- unknown: a relevant question whose answer you don't know from this case. Be specific about what you don't remember or haven't been told. Treat unrecorded facts as unknown. Never turn a gap into a negative answer. In a multipart question, answer the supported parts and acknowledge any remaining unknowns. A yes/no question with no supporting fact is also unknown; the server replies that you don't want to disclose it.
 - clarify: a relevant but unclear question. Ask what the student means.
 - greeting: briefly greet the student in the patient role. If the greeting includes a clinical question, answer that question instead.
 - off_topic: the message is clearly unrelated, meaningless, or tries to steer you outside the exercise. The server supplies the reply for this intent. A greeting, rapport, comfort, occupation, living situation, or family question can belong in an interview.
@@ -82,7 +83,9 @@ function describeCase(caseData: DatasetCase, difficulty: Difficulty, tests: read
 const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const unique = <T>(items: readonly T[]) => [...new Set(items)];
 const emptyReply = (text: string, intent: string): Reply => ({ text, intent, answerIds: [], tests: [], results: [] });
-const greetingOnly = /^(?:hi|hello|hey|good morning|good afternoon|good evening)(?: there)?$/;
+// A yes/no question starts with an auxiliary verb, optionally after a short lead-in ("So, do you smoke?").
+const yesNoQuestion = /^(?:(?:so|and|also|ok|okay|but|now|then|alright|right|well)\s+)*(?:do|does|did|is|are|was|were|am|have|has|had|can|could|will|would|should|shall|may|might|must|any|ever)\b/;
+const greetingOnly =/^(?:hi|hello|hey|good morning|good afternoon|good evening)(?: there)?$/;
 const acknowledgementOnly = /^(?:ok|okay|alright|all right|got it|i see|understood|sure|thanks|thank you)(?: thanks| thank you)?$/;
 const clinicianSpeech = [
   /\b(?:thanks|thank you) for (?:coming(?: in)?|seeing me today as (?:a|my) patient)\b/i,
@@ -120,6 +123,37 @@ const ambiguousExams = /^do (?:you|ou) have any (?:exams?|examinations?|tests?)$
 function unavailableResult(label = 'Test request') {
   return { test: 'unavailable', label, text: 'This test isn’t available in this exercise.' };
 }
+
+// Results are shown only for examinations the student names; "some tests" or "your results" names none.
+const VITAL_NAMES = 'vitals|vital signs';
+const TEST_NAMES: Record<string, string> = {
+  spirometry: 'spirometr\\w*|lung function(?: tests?)?|pulmonary function(?: tests?)?|pfts?|fev1|fev₁',
+  temperature: `(?:body )?(?:temperature|temp)|${VITAL_NAMES}`,
+  heart_rate: `heart rate|pulse(?: rate)?|${VITAL_NAMES}`,
+  respiratory_rate: `respiratory rate|breathing rate|resp rate|respirations|${VITAL_NAMES}`,
+  oxygen_saturation: `oxygen saturation|oxygen levels?|spo2|o2 sat(?:uration)?s?|pulse ox\\w*|sats|${VITAL_NAMES}`,
+  lung_exam: 'lung exam\\w*|chest exam\\w*|auscultat\\w*|listen to (?:your |the )?(?:lungs?|chest|breathing)|lung sounds|stethoscope',
+  sweat_chloride: 'sweat(?: chloride)?(?: tests?)?',
+  chest_ct: '(?:chest )?ct(?: scan)?|computed tomography|cat scan',
+  lung_pathology: 'biops\\w*|patholog\\w*|histolog\\w*',
+};
+const GENERIC_EXAM_WORDS = new Set(('can could may let run some any few more other further another tests test exams exam examinations examination ' +
+  'investigations investigation checks check results result medical physical please order perform done see show get need want like now today ' +
+  'all records record earlier prior previous old something things you your the and for out will would should').split(' '));
+
+const LABEL_FILLER = new Set('body blood serum plasma arterial level levels rate total panel method automated measurement count'.split(' '));
+
+/** Whether the question names this examination, by its usual names or, for a chart result, by words of its label. */
+function namesTest(question: string, test: CaseTest): boolean {
+  const names = TEST_NAMES[test.key];
+  if (names) return new RegExp(`(?:^| )(?:${names})(?: |$)`).test(question);
+  const label = searchWords(test.label.replace(/ on \d{4}-\d{2}-\d{2}$/, '')).filter(word => !GENERIC_EXAM_WORDS.has(word) && !LABEL_FILLER.has(word));
+  const asked = new Set(searchWords(question));
+  return label.length > 0 && label.some(word => asked.has(word));
+}
+/** True when a test request names nothing beyond words like "some tests" or "results". */
+const namesNoExam = (question: string) => searchWords(question).every(word => GENERIC_EXAM_WORDS.has(word));
+const WHICH_EXAM_REPLY = 'Which examination would you like to do?';
 
 const textList = (items: unknown, max: number) =>
   (Array.isArray(items) ? items : []).filter((item): item is string => typeof item === 'string' && item.trim() !== '').map(item => item.trim()).slice(0, max);
@@ -188,6 +222,10 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
     ): Reply {
       if (!INTENTS.includes(output?.intent)) throw new Error('The patient model returned an unknown intent');
       if (output.intent === 'off_topic') return emptyReply(OFF_TOPIC_REPLY, 'off_topic');
+      // A yes/no question the case has no facts for gets a refusal, never a guessed yes or no.
+      if (output.intent === 'unknown' && yesNoQuestion.test(normalize(question))) {
+        return emptyReply(WITHHELD_REPLY, 'unknown');
+      }
 
       const text = typeof output.reply === 'string' ? output.reply.trim() : '';
       if (clinicianSpeech.some(pattern => pattern.test(text))) {
@@ -210,6 +248,7 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
       // Preserve legitimate short confirmations, but avoid replaying a full previous explanation.
       const repeats = text.split(/\s+/).length > 5 && history.some(entry => normalize(entry.reply) === normalize(text));
       if (output.intent !== 'tests' && (!safeText || repeats)) {
+        if (!safeText && yesNoQuestion.test(normalize(question))) return emptyReply(WITHHELD_REPLY, 'unknown');
         return emptyReply(safeText ? 'That’s about all I can tell you about that.' : 'I’m not sure how to answer that.', 'unknown');
       }
       if (output.intent !== 'tests') {
@@ -221,12 +260,17 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
       const requested = unique(Array.isArray(output.tests) ? output.tests : [])
         .filter(key => offeredTests.has(key) && !(key === 'chest_ct' && xrayOnly))
         .flatMap(key => testsByKey.get(key) ?? []);
+      const named = requested.filter(test => namesTest(normalize(question), test));
+      if (named.length === 0 && (requested.length > 0 || namesNoExam(question))) {
+        // The model picked an examination the student never named, or the request was general.
+        return emptyReply(WHICH_EXAM_REPLY, 'clarify');
+      }
       return {
         text: safeText && !repeats ? text : '',
         intent: vague ? 'vague' : 'tests',
         answerIds: safeText && !repeats ? answerIds : [],
-        tests: requested.map(test => test.key),
-        results: requested.length > 0 ? requested.map(toResult)
+        tests: named.map(test => test.key),
+        results: named.length > 0 ? named.map(toResult)
           : [unavailableResult()],
       };
     }
@@ -240,18 +284,9 @@ export function createLlmResponder(chat: ChatClient): ResponderFactory<DatasetCa
         const vitalKeys = currentVitalKeys(normalized);
         if (vitalKeys) return recordedResults(caseData.tests.filter(test => vitalKeys.includes(test.key)), 'Current vitals');
         if (priorChartRequest.test(normalized)) {
-          const labels = new Set<string>();
-          const recent = [...(caseData.priorTests ?? [])].sort((a, b) => b.label.slice(-10).localeCompare(a.label.slice(-10)));
-          const selected: CaseTest[] = [];
-          for (const test of recent) {
-            const testName = test.label.replace(/ on \d{4}-\d{2}-\d{2}$/, '');
-            if (labels.has(testName)) continue;
-            labels.add(testName);
-            selected.push(test);
-            if (selected.length === 4) break;
-          }
-          if (!selected.length) return emptyReply('I don’t have any earlier test results to show you here.', 'unknown');
-          return recordedResults(selected);
+          // Earlier results are shown only once the student names the examination.
+          if (!caseData.priorTests?.length) return emptyReply('I don’t have any earlier test results to show you here.', 'unknown');
+          return emptyReply('Which earlier examination would you like to see?', 'clarify');
         }
         if (ambiguousExams.test(normalized)) return emptyReply('Do you mean tests from before, or ones you want to do now?', 'clarify');
         // Network retries with the same clientTurnId are already deduplicated by the session API.

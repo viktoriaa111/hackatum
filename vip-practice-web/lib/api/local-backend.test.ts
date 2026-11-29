@@ -165,6 +165,18 @@ test('the assessment needs an ended session and all three fields, then reveals t
   await rejectsWith(api.submitAssessment(sessionId, assessment), 'assessment_already_submitted');
 });
 
+test('a session can ask for a specific case, and cases added later join the random choice', async () => {
+  const cases: LocalCase[] = [sampleCase];
+  const api = createLocalApi(cases, { delayMs: 0 });
+  await rejectsWith(api.createSession({ difficulty: 'easy', caseId: 'other' }), 'invalid_request');
+  cases.push(otherCase);
+  const chosen = await api.createSession({ difficulty: 'hard', caseId: 'other' });
+  assert.equal(chosen.patient.displayName, 'Thomas');
+  const names = new Set<string>();
+  for (let i = 0; i < 4; i++) names.add((await api.createSession({ difficulty: 'easy' })).patient.displayName);
+  assert.ok(names.has('Thomas'));
+});
+
 test('the visit note’s optional sections reach the feedback trimmed, and empty ones are left out', async () => {
   const received: AssessmentRequest[] = [];
   const responder: ResponderFactory<LocalCase> = () => ({
