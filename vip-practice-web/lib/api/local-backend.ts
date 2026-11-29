@@ -73,6 +73,19 @@ type Options<C extends LocalCase> = {
 };
 
 /** Hands out items in random order, without repeats until every item has been used. */
+/**
+ * The ID a student gets back for a patient. Case IDs can name the diagnosis ("sample-asthma"), so the student
+ * only sees this hash (two 32-bit FNV-1a rounds). It is stable across restarts, so Past cases can replay the same patient.
+ */
+export function replayId(caseId: string): string {
+  const fnv = (seed: number) => {
+    let hash = seed;
+    for (let i = 0; i < caseId.length; i++) hash = Math.imul(hash ^ caseId.charCodeAt(i), 0x01000193);
+    return (hash >>> 0).toString(36);
+  };
+  return `p-${fnv(0x811c9dc5)}${fnv(0x2166136b)}`;
+}
+
 export function shuffleBag<T>(items: readonly T[], random: () => number = Math.random): () => T {
   if (items.length === 0) throw new Error('shuffleBag needs at least one item');
   let bag: T[] = [];
@@ -197,7 +210,7 @@ export function createLocalApi<C extends LocalCase>(
       if (difficulty !== 'easy' && difficulty !== 'hard') return fail('invalid_request', 'Choose easy or hard.');
       const caseId = request.caseId;
       if (caseId !== undefined && typeof caseId !== 'string') return fail('invalid_request', 'caseId must be text.');
-      const caseData = caseId ? cases.find(item => item.caseId === caseId) : nextCase();
+      const caseData = caseId ? cases.find(item => item.caseId === caseId || replayId(item.caseId) === caseId) : nextCase();
       if (!caseData) return fail('invalid_request', 'No case exists with this ID.');
       const orderableTests = new Map((caseData.tests ?? []).map(test => [test.key, toTestResult(test)]));
       const session: LocalSession = {
@@ -215,6 +228,7 @@ export function createLocalApi<C extends LocalCase>(
       await wait();
       const response: CreateSessionResponse = {
         sessionId: session.id,
+        replayId: replayId(caseData.caseId),
         status: 'active',
         difficulty,
         patient: { ...caseData.patient },

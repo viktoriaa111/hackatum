@@ -34,6 +34,8 @@ export type CreateSessionResponse = {
   patient: PatientInfo;
   opening: PatientReply;
   createdAt: string;
+  /** An opaque ID for this patient. Send it back as `caseId` to practise the same patient again (Past cases). It hides the case ID, which can name the diagnosis. Optional. */
+  replayId?: string;
   /** Tests that can be ordered for this session's patient. Optional for legacy backends. */
   availableTests?: TestOption[];
   /** Demo backend only: 'llm' when an AI model writes the replies, 'random' when answers are picked at random. */

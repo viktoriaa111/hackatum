@@ -220,3 +220,12 @@ test('an over-long history or an unknown certainty is rejected, and the note can
   const result = await api.submitAssessment(sessionId, { ...assessment, diagnosisCertainty: 'confirmed' });
   assert.equal(result.status, 'assessed');
 });
+
+test('a session gives an opaque replay ID that starts the same patient again', async () => {
+  const api = createLocalApi([sampleCase], { delayMs: 0 });
+  const first = await api.createSession({ difficulty: 'easy' });
+  assert.ok(first.replayId && !first.replayId.includes(sampleCase.caseId));
+  const again = await api.createSession({ difficulty: 'hard', caseId: first.replayId });
+  assert.equal(again.replayId, first.replayId);
+  assert.deepEqual(again.patient, first.patient);
+});
