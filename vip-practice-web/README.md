@@ -25,7 +25,7 @@ npm start
 
 ## Included
 
-Responsive pastel specialty grid, Pulmonology preparation and Easy/Hard selection, patient chat, a three-field assessment (working diagnosis, rationale, recommended next step), feedback, demo profile, keyboard focus styles, reduced-motion support, and a leave-examination confirmation. Only Pulmonology is clickable.
+Responsive pastel specialty grid, Pulmonology preparation and Easy/Hard selection, patient chat, a visit note laid out like a pulmonology outpatient note (history, findings from requested tests, working diagnosis with certainty and differentials, assessment, plan), feedback, demo profile, keyboard focus styles, reduced-motion support, and a leave-examination confirmation. Only Pulmonology is clickable.
 
 ## Demo backend
 

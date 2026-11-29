@@ -7,6 +7,7 @@
 
 import { ApiError, type InterviewApi } from './client.ts';
 import {
+  diagnosisCertainties,
   limits,
   type ApiErrorCode,
   type AssessmentRequest,
@@ -139,6 +140,11 @@ function invalidText(value: unknown, maxChars: number): boolean {
   return typeof value !== 'string' || value.trim().length === 0 || value.trim().length > maxChars;
 }
 
+/** An optional note section may be missing or empty, but not too long or not text. */
+function invalidOptionalText(value: unknown, maxChars: number): boolean {
+  return value !== undefined && (typeof value !== 'string' || value.trim().length > maxChars);
+}
+
 type LocalSession = {
   id: string;
   difficulty: Difficulty;
@@ -251,11 +257,22 @@ export function createLocalApi<C extends LocalCase>(
       ) {
         return fail('invalid_request', 'Fill in the working diagnosis, rationale and next step.');
       }
+      if (
+        invalidOptionalText(request.history, limits.historyMaxChars) ||
+        invalidOptionalText(request.differentials, limits.differentialsMaxChars) ||
+        (request.diagnosisCertainty !== undefined && !diagnosisCertainties.includes(request.diagnosisCertainty))
+      ) {
+        return fail('invalid_request', 'Check the history, differential diagnoses and diagnosis certainty.');
+      }
       const assessment: AssessmentRequest = {
         workingDiagnosis: request.workingDiagnosis.trim(),
         rationale: request.rationale.trim(),
         nextStep: request.nextStep.trim(),
       };
+      // Empty optional sections are left out, so the feedback only sees what the student wrote.
+      if (request.history?.trim()) assessment.history = request.history.trim();
+      if (request.diagnosisCertainty) assessment.diagnosisCertainty = request.diagnosisCertainty;
+      if (request.differentials?.trim()) assessment.differentials = request.differentials.trim();
       // If the feedback fails, the session stays ended, so the student can submit again without losing anything.
       const grading = (async (): Promise<AssessmentResponse> => {
         await wait();
