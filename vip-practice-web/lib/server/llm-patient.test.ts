@@ -156,7 +156,8 @@ test('the feedback adds the case key and keeps the model’s points short', asyn
   await ask('When did it start?');
   await ask('Can I take your temperature?');
   await api.endSession(session.sessionId);
-  const { feedback } = await api.submitAssessment(session.sessionId, { workingDiagnosis: 'Asthma', rationale: 'Variable symptoms.', nextStep: 'Spirometry.' });
+  const note = { history: 'Cough for three months.', workingDiagnosis: 'Asthma', diagnosisCertainty: 'suspected' as const, rationale: 'Variable symptoms.', nextStep: 'Spirometry.' };
+  const { feedback } = await api.submitAssessment(session.sessionId, note);
   assert.equal(feedback.expectedDiagnosis, 'Asthma');
   assert.deepEqual(feedback.keyFindings, patient.keyFindings);
   assert.equal(feedback.summary, 'Your diagnosis matches.');
@@ -172,6 +173,7 @@ test('the feedback adds the case key and keeps the model’s points short', asyn
     ['complaint-1', true], ['courses-1', true], ['exposures-1', false],
   ]);
   assert.deepEqual(evaluation.topics_never_asked, ['exposures']);
+  assert.deepEqual(evaluation.student_assessment, note);
 });
 
 test('feedback for an interview without questions needs no model call', async () => {

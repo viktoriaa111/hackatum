@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ApiError } from './client.ts';
-import { limits } from './contract.ts';
+import { limits, type AssessmentRequest } from './contract.ts';
 import { sampleCase } from './fixtures.ts';
 import { createLocalApi, shuffleBag, type LocalCase, type ResponderFactory } from './local-backend.ts';
 
@@ -163,4 +163,28 @@ test('the assessment needs an ended session and all three fields, then reveals t
   assert.deepEqual(result.feedback.keyFindings, sampleCase.keyFindings);
   assert.match(result.feedback.summary, /^Demo feedback/);
   await rejectsWith(api.submitAssessment(sessionId, assessment), 'assessment_already_submitted');
+});
+
+test('the visit note’s optional sections reach the feedback trimmed, and empty ones are left out', async () => {
+  const received: AssessmentRequest[] = [];
+  const responder: ResponderFactory<LocalCase> = () => ({
+    async reply() { return { text: 'Okay.', intent: 'answer', answerIds: [], tests: [], results: [] }; },
+    async feedback(note) { received.push(note); return feedback; },
+  });
+  const api = createLocalApi([sampleCase], { delayMs: 0, responder });
+  const { sessionId } = await api.createSession({ difficulty: 'easy' });
+  await api.endSession(sessionId);
+  await api.submitAssessment(sessionId, { ...assessment, history: '  Wheeze for 3 months. ', diagnosisCertainty: 'suspected', differentials: ' ' });
+  assert.deepEqual(received, [{ ...assessment, history: 'Wheeze for 3 months.', diagnosisCertainty: 'suspected' }]);
+});
+
+test('an over-long history or an unknown certainty is rejected, and the note can be sent again', async () => {
+  const api = createLocalApi([sampleCase], { delayMs: 0 });
+  const { sessionId } = await api.createSession({ difficulty: 'easy' });
+  await api.endSession(sessionId);
+  await rejectsWith(api.submitAssessment(sessionId, { ...assessment, history: 'x'.repeat(limits.historyMaxChars + 1) }), 'invalid_request');
+  await rejectsWith(api.submitAssessment(sessionId, { ...assessment, diagnosisCertainty: 'likely' as never }), 'invalid_request');
+  await rejectsWith(api.submitAssessment(sessionId, { ...assessment, differentials: 42 as never }), 'invalid_request');
+  const result = await api.submitAssessment(sessionId, { ...assessment, diagnosisCertainty: 'confirmed' });
+  assert.equal(result.status, 'assessed');
 });
