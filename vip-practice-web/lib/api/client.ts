@@ -8,6 +8,9 @@ import {
   type ApiErrorCode,
   type AssessmentRequest,
   type AssessmentResponse,
+  type CaseDraft,
+  type CaseListResponse,
+  type CaseSummary,
   type ClientErrorCode,
   type CreateSessionRequest,
   type CreateSessionResponse,
@@ -21,6 +24,13 @@ export type InterviewApi = {
   sendTurn(sessionId: string, request: TurnRequest): Promise<TurnResponse>;
   endSession(sessionId: string): Promise<EndSessionResponse>;
   submitAssessment(sessionId: string, request: AssessmentRequest): Promise<AssessmentResponse>;
+};
+
+/** The case creator's calls (demo backend). */
+export type CaseApi = {
+  listCases(): Promise<CaseListResponse>;
+  getCase(caseId: string): Promise<CaseDraft>;
+  createCase(draft: CaseDraft): Promise<CaseSummary>;
 };
 
 /** Every failed call rejects with this error, whether it came from the backend or the connection. */
@@ -44,17 +54,20 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
   return typeof error?.code === 'string' && typeof error.message === 'string' && typeof error.retryable === 'boolean';
 }
 
-export function createHttpApi(baseUrl: string, fetchImpl: typeof fetch = (input, init) => fetch(input, init)): InterviewApi {
+type Send = <T>(path: string, body?: unknown, method?: 'GET' | 'POST') => Promise<T>;
+const defaultFetch: typeof fetch = (input, init) => fetch(input, init);
+
+function createSender(baseUrl: string, fetchImpl: typeof fetch): Send {
   const root = baseUrl.replace(/\/+$/, '');
 
-  async function post<T>(path: string, body?: unknown): Promise<T> {
+  return async function send<T>(path: string, body?: unknown, method: 'GET' | 'POST' = 'POST'): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), limits.requestTimeoutMs);
     let response: Response;
     let data: unknown;
     try {
       response = await fetchImpl(root + path, {
-        method: 'POST',
+        method,
         headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: controller.signal,
@@ -76,13 +89,25 @@ export function createHttpApi(baseUrl: string, fetchImpl: typeof fetch = (input,
       throw new ApiError('internal_error', 'The server sent an unexpected response. Try again.', true, response.status);
     }
     return data as T;
-  }
+  };
+}
 
+export function createHttpApi(baseUrl: string, fetchImpl: typeof fetch = defaultFetch): InterviewApi {
+  const post = createSender(baseUrl, fetchImpl);
   const session = (sessionId: string) => `/sessions/${encodeURIComponent(sessionId)}`;
   return {
     createSession: request => post('/sessions', request),
     sendTurn: (sessionId, request) => post(`${session(sessionId)}/turns`, request),
     endSession: sessionId => post(`${session(sessionId)}/end`),
     submitAssessment: (sessionId, request) => post(`${session(sessionId)}/assessment`, request),
+  };
+}
+
+export function createHttpCaseApi(baseUrl: string, fetchImpl: typeof fetch = defaultFetch): CaseApi {
+  const send = createSender(baseUrl, fetchImpl);
+  return {
+    listCases: () => send('/cases', undefined, 'GET'),
+    getCase: caseId => send(`/cases/${encodeURIComponent(caseId)}`, undefined, 'GET'),
+    createCase: draft => send('/cases', draft),
   };
 }

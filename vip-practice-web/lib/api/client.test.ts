@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ApiError, createHttpApi } from './client.ts';
+import { ApiError, createHttpApi, createHttpCaseApi } from './client.ts';
 
 type Call = { url: string; init?: RequestInit };
 
@@ -52,4 +52,16 @@ test('reports a failed connection as network_error', async () => {
     throw new TypeError('fetch failed');
   });
   await assert.rejects(api.createSession({ difficulty: 'easy' }), (error: unknown) => error instanceof ApiError && error.code === 'network_error' && error.retryable);
+});
+
+test('the case creator lists and reads cases with GET and saves one with POST', async () => {
+  const calls: Call[] = [];
+  const cases = createHttpCaseApi('http://api.test', fakeFetch(200, { cases: [] }, calls));
+  await cases.listCases();
+  await cases.getCase('custom 1');
+  await cases.createCase({ displayName: 'Greta', age: 67, sex: 'female', diagnosis: 'COPD', complaint: { easy: 'Breathless.', hard: '' }, facts: [], tests: {} });
+  assert.deepEqual(calls.map(call => [call.init?.method, call.url]), [
+    ['GET', 'http://api.test/cases'], ['GET', 'http://api.test/cases/custom%201'], ['POST', 'http://api.test/cases'],
+  ]);
+  assert.equal(calls[0].init?.body, undefined);
 });

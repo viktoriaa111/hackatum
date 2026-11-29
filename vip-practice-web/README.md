@@ -39,6 +39,7 @@ Copy `.env.example` to `.env.local` and set `OPENAI_API_KEY`. `.env.local` is ig
 - Unrelated questions get “This is not on topic.” Gaps in the case are treated as unknown; a yes/no question about a gap gets “I don’t want to disclose this information.” A deliberately repeated question is answered in context. Retries with the same turn ID reuse the original request.
 - Prior examinations are dated and separate from tests ordered in the interview. Ask for an earlier result by naming the examination, or compare the same test across visits when both dates are recorded. Results are shown only for examinations the student names explicitly; a general request such as “run some tests” gets “Which examination would you like to do?”. Each question selects a bounded set of historical facts locally before the existing model call. Results come directly from the dataset. The patient model receives test names and can request them by key. The grading answer and test values stay out of its prompt.
 - The generation command keeps earlier Synthea conditions, medication and allergy records, procedures, and selected results when available. New cohorts can also include symptoms from the separate Synthea export where an earlier age is documented. Missing history stays unknown. Older cohorts still work with their existing symptom facts. To add chart history, generate a fresh cohort or point `VIP_DATA_DIR` at a separate generated one.
+- **Case creator** (sidebar, for teachers): build a patient from a name, age, sex, diagnosis, main complaint (Easy and optional Hard wording), facts by topic and the nine test results, or copy an existing patient and edit it. Saved cases go to `custom-cases.json` in the data directory (ignored by Git), join the random patient pool, and can be started directly with **Practice this case**. The AI patient answers only from these facts, so the existing interview, test and feedback rules apply unchanged. Shown only with the demo backend.
 - The default model is `gpt-4.1-mini` unless you set `OPENAI_MODEL`. Allow at most one model call per question and one for completed-interview feedback, 300 output tokens for a patient turn, and no automatic retries. The interview limit is 40 questions.
 
 Calls are logged locally in `logs/openai-usage.log` with model, status, usage, and timing. Use `npm run usage` to estimate logged spend. `npm run try:live` makes up to 11 paid text calls. Confirm budget and model before running it. Dialogue and teaching cases still need clinical and conversation review.
@@ -81,10 +82,11 @@ Microphone input (asking out loud) is a possible later extension.
 ## Main files
 
 - `app/page.tsx`: screens and navigation
+- `app/case-creator.tsx`: the case creator screen; `lib/server/custom-cases.ts` checks, saves and converts its cases
 - `app/globals.css`: responsive design and card press feedback
 - `app/layout.tsx`: page metadata and root layout
 - `lib/api/`: API contract types, HTTP client and the session engine with mock replies
-- `lib/server/`: dataset loader, AI patient and feedback (`llm-patient.ts`), OpenAI client and usage log (`openai.ts`), text-to-speech (`speech.ts`), and the demo backend used by `app/api/sessions/`
+- `lib/server/`: dataset loader, AI patient and feedback (`llm-patient.ts`), OpenAI client and usage log (`openai.ts`), text-to-speech (`speech.ts`), and the demo backend used by `app/api/sessions/` and `app/api/cases/`
 - `lib/voice/`: browser audio player and the latency report
 
 

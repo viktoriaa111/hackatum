@@ -151,6 +151,7 @@ type LocalSession = {
   grading?: Promise<AssessmentResponse>;
 };
 
+/** `cases` may grow later (the case creator adds to it): new cases join the random choice on the next round. */
 export function createLocalApi<C extends LocalCase>(
   cases: readonly C[],
   { delayMs = 500, random = Math.random, responder = randomResponder(random), replySource = 'random' }: Options<C> = {},
@@ -166,7 +167,10 @@ export function createLocalApi<C extends LocalCase>(
     async createSession(request) {
       const difficulty = request?.difficulty;
       if (difficulty !== 'easy' && difficulty !== 'hard') return fail('invalid_request', 'Choose easy or hard.');
-      const caseData = nextCase();
+      const caseId = request.caseId;
+      if (caseId !== undefined && typeof caseId !== 'string') return fail('invalid_request', 'caseId must be text.');
+      const caseData = caseId ? cases.find(item => item.caseId === caseId) : nextCase();
+      if (!caseData) return fail('invalid_request', 'No case exists with this ID.');
       const session: LocalSession = {
         id: newId('ses'),
         difficulty,
