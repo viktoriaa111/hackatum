@@ -54,11 +54,21 @@ export type EndSessionResponse = {
   endedAt: string;
 };
 
-// POST /sessions/{sessionId}/assessment
+/** How sure the working diagnosis is, as marked in German outpatient notes: V (Verdacht) or G (gesichert). */
+export type DiagnosisCertainty = 'suspected' | 'confirmed';
+export const diagnosisCertainties: readonly DiagnosisCertainty[] = ['suspected', 'confirmed'];
+
+// POST /sessions/{sessionId}/assessment — the student's visit note.
 export type AssessmentRequest = {
   workingDiagnosis: string;
+  /** The note's assessment (Beurteilung): why the history and findings support the diagnosis. */
   rationale: string;
+  /** The note's plan (Procedere): further tests, treatment and follow-up. */
   nextStep: string;
+  /** Optional, so older clients that send only the three fields above still work. History as documented (Anamnese). */
+  history?: string;
+  diagnosisCertainty?: DiagnosisCertainty;
+  differentials?: string;
 };
 /** Created by the backend LLM from the transcript, the assessment and the case record. */
 export type Feedback = {
@@ -102,5 +112,7 @@ export const limits = {
   workingDiagnosisMaxChars: 300,
   rationaleMaxChars: 2000,
   nextStepMaxChars: 1000,
+  historyMaxChars: 2000,
+  differentialsMaxChars: 500,
   requestTimeoutMs: 30_000,
 } as const;

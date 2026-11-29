@@ -146,19 +146,24 @@ Errors: `session_not_found`, `turn_in_progress`.
 
 ### `POST /sessions/{sessionId}/assessment`
 
-The session must be `ended` first. All three fields are required and must not be empty after trimming.
+The session must be `ended` first. The request is the student's visit note, laid out like a German pulmonology outpatient note: history (Anamnese), diagnosis (Diagnose), assessment (Beurteilung) and plan (Procedere). Findings (Befund) are not sent, because the backend already knows which results the student saw.
+
+`workingDiagnosis`, `rationale` (the assessment) and `nextStep` (the plan) are required and must not be empty after trimming. `history`, `diagnosisCertainty` (`"suspected"` or `"confirmed"`) and `differentials` are optional, so clients that send only the three required fields still work. Empty optional fields are ignored.
 
 Request:
 
 ```json
 {
+  "history": "Episodic wheeze and cough for 6 months, worse with cold air and exercise. Never smoked. Office worker.",
   "workingDiagnosis": "Asthma",
+  "diagnosisCertainty": "suspected",
+  "differentials": "COPD, vocal cord dysfunction",
   "rationale": "Episodic wheeze and cough triggered by cold air and exercise, with symptom-free periods.",
   "nextStep": "Spirometry with bronchodilator reversibility testing."
 }
 ```
 
-Limits: `workingDiagnosis` up to 300 characters, `rationale` up to 2,000, `nextStep` up to 1,000.
+Limits: `workingDiagnosis` up to 300 characters, `rationale` up to 2,000, `nextStep` up to 1,000, `history` up to 2,000, `differentials` up to 500.
 
 Response `201`. The feedback fields below were agreed on 2026-11-28. The backend creates the feedback with the LLM by comparing the transcript and the assessment with the case record. Feedback can take several seconds, so the frontend shows the processing state while it waits.
 
