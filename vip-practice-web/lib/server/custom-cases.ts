@@ -6,7 +6,8 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { ApiError } from '../api/client.ts';
 import { caseLimits, caseTests, factCategories, type CaseDraft, type CaseSummary } from '../api/contract.ts';
-import type { CaseTest, DatasetCase } from './dataset.ts';
+import type { CaseTest } from '../api/local-backend.ts';
+import type { DatasetCase } from './dataset.ts';
 
 export const CUSTOM_CASES_FILE = 'custom-cases.json';
 type SavedCase = { id: string; createdAt: string; draft: CaseDraft };

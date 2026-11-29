@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Baby, Brain, CheckCircle2, ChevronLeft, ClipboardList, Droplet, Ear, Eye, GraduationCap, Hand, Heart, House, Info, Leaf, Mail, PersonStanding, Send, ShieldCheck, Sparkles, Stethoscope, User, Accessibility, Footprints, Microscope, Bone, Dna, Scan, Syringe, Scissors, Ribbon, ShieldPlus, TestTubes, Apple, Venus, Siren, Volume2, VolumeX, Play, Square, RotateCcw, Captions, CaptionsOff, X, Hammer, type LucideIcon } from 'lucide-react';
 import { CaseCreator } from './case-creator';
-import { api, ApiError, diagnosisCertainties, limits, usingDemoBackend, type AssessmentRequest, type CaseSummary, type CreateSessionResponse, type DiagnosisCertainty, type Difficulty, type Feedback, type PatientReply } from '../lib/api';
+import { api, ApiError, diagnosisCertainties, limits, usingDemoBackend, type AssessmentRequest, type CaseSummary, type CreateSessionResponse, type DiagnosisCertainty, type Difficulty, type Feedback, type PatientReply, type TestOption, type TurnRequest } from '../lib/api';
 import { createVoicePlayer, type AudioState, type VoicePlayer } from '../lib/voice/player';
 import type { PlaybackOutcome, PlaybackReport } from '../lib/voice/report';
 import { DEFAULT_CHARS_PER_SECOND, measuredRate, splitWords, wordsToShow } from '../lib/voice/reveal';
@@ -12,8 +12,8 @@ import { collectedResults, collectedVitals } from '../lib/clinical-notes';
 
 type Screen = 'home' | 'preparation' | 'interview' | 'diagnosis' | 'feedback' | 'profile' | 'creator';
 /** `id` is the reply ID ('opening' or the turn ID) for patient messages. Test results are shown but never spoken. */
-type Message = { id: string; speaker: 'patient' | 'student' | 'result'; text: string; label?: string; test?: string; audioUrl?: string | null };
-type Busy = null | 'starting' | 'thinking' | 'submitting';
+type Message = { id: string; speaker: 'patient' | 'student' | 'order' | 'result'; text: string; label?: string; test?: string; audioUrl?: string | null };
+type Busy = null | 'starting' | 'thinking' | 'ordering' | 'submitting';
 function Lungs({size = 32}: {size?: number}) { return <svg width={size} height={size} viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 4v10l-4 4m8-14v10l4 4M12 10C9 7 4 15 3 22c-1 7 7 5 10 2V12m7-2c3-3 8 5 9 12 1 7-7 5-10 2V12M14 12h4"/></svg>; }
 const fields: {name: string; icon: LucideIcon | typeof Lungs; color: string}[] = [
  {name:'Pulmonology',icon:Lungs,color:'mint'}, {name:'Cardiology',icon:Heart,color:'rose'}, {name:'Neurology',icon:Brain,color:'lavender'}, {name:'Endocrinology',icon:Activity,color:'sand'}, {name:'Urology',icon:Droplet,color:'blue'}, {name:'Dermatology',icon:Hand,color:'peach'}, {name:'Pediatrics',icon:Baby,color:'sand'}, {name:'Orthopedics',icon:PersonStanding,color:'mint'}, {name:'Ophthalmology',icon:Eye,color:'blue'}, {name:'Otolaryngology',icon:Ear,color:'peach'}, {name:'Psychiatry',icon:Brain,color:'lavender'}, {name:'Hematology',icon:Droplet,color:'rose'}, {name:'Infectious diseases',icon:Microscope,color:'mint'}, {name:'Sports medicine',icon:Footprints,color:'blue'}, {name:'Rehabilitation',icon:Accessibility,color:'lavender'},
@@ -83,6 +83,8 @@ export default function Page() {
  const vitals = collectedVitals(messages);
  const findings = collectedResults(messages);
  const [input,setInput] = useState('');
+ const [selectedTestKey,setSelectedTestKey] = useState<string | null>(null);
+ const [testOrderError,setTestOrderError] = useState<string | null>(null);
  const [assessment,setAssessment] = useState<VisitNote>(emptyAssessment);
  const [feedback,setFeedback] = useState<Feedback | null>(null);
  const [busy,setBusy] = useState<Busy>(null);
@@ -106,6 +108,8 @@ export default function Page() {
  const bottom = useRef<HTMLDivElement>(null);
  const heading = useRef<HTMLHeadingElement>(null);
  const dialog = useRef<HTMLDialogElement>(null);
+ const testPicker = useRef<HTMLDialogElement>(null);
+ const pendingTestOrders = useRef(new Map<string, string>());
  useEffect(() => { const update = () => { const h = new Date().getHours(); setGreeting(h>=5&&h<12?'Good morning':h>=12&&h<17?'Good afternoon':'Good evening'); }; update(); const id=setInterval(update,60000); return () => clearInterval(id); },[]);
  useEffect(() => {heading.current?.focus(); window.scrollTo(0,0); setError(null);},[screen]);
  useEffect(() => { if (screen==='interview') bottom.current?.scrollIntoView({block:'nearest'}); },[messages,busy,screen,revealed]);
@@ -157,6 +161,9 @@ export default function Page() {
  useEffect(() => { if (screen!=='interview') player.current?.stop(); },[screen]);
 
  const thinking = busy==='thinking';
+ const ordering = busy==='ordering';
+ const testOptions = session?.availableTests;
+ const selectedTest = testOptions?.find(option=>option.test===selectedTestKey);
  const name = session?.patient.displayName ?? 'the patient';
  const initial = session?.patient.displayName.charAt(0) ?? 'P';
  const missingSections = requiredSections.filter(section => !assessment[section.key].trim()).map(section => section.name);
@@ -206,6 +213,7 @@ export default function Page() {
   try {
    const created = await api.createSession(chosenCase ? {difficulty, caseId: chosenCase.caseId} : {difficulty});
    currentSession.current = created.sessionId;
+   pendingTestOrders.current.clear();
    timings.current.clear(); replyWords.current.clear(); charsPerSecond.current = DEFAULT_CHARS_PER_SECOND;
    setAudioStates({}); setRevealed({}); setMessages([]); setNotesOpen(false);
    setSession(created); showReply('opening', created.opening);
@@ -213,25 +221,63 @@ export default function Page() {
    setScreen('interview');
   } catch (e) { setError(errorText(e)); } finally { setBusy(null); }
  }
- async function send(e: React.FormEvent) {
+ function send(e: React.FormEvent) {
   e.preventDefault();
   const text = input.trim();
   if(!text||busy||!session)return;
-  const sessionId = session.sessionId;
-  // A new question silences the previous reply at once.
-  player.current?.stop(); player.current?.unlock();
   const clientTurnId = crypto.randomUUID();
+  setMessages(m=>[...m,{id:clientTurnId,speaker:'student',text}]);
+  setInput('');
+  void sendTurn({clientTurnId,text});
+ }
+ function openTestPicker() {
+  if (busy) return;
+  setSelectedTestKey(null);
+  setTestOrderError(null);
+  testPicker.current?.showModal();
+ }
+ function orderTest(e: React.FormEvent) {
+  e.preventDefault();
+  if (!selectedTest || busy || !session) return;
+  const testKey = selectedTest.test;
+  // Reuse the ID if the previous response was lost after the order was recorded.
+  const clientTurnId = pendingTestOrders.current.get(testKey) ?? crypto.randomUUID();
+  pendingTestOrders.current.set(testKey, clientTurnId);
+  void sendTurn({clientTurnId,testKey}, selectedTest);
+ }
+ async function sendTurn(request: TurnRequest, order?: TestOption) {
+  if (!session || busy) return;
+  const sessionId = session.sessionId;
+  player.current?.stop();
+  if (!order) player.current?.unlock();
   const sentAt = performance.now();
-  setMessages(m=>[...m,{id:clientTurnId,speaker:'student',text}]); setInput(''); setBusy('thinking'); setError(null);
+  setBusy(order?'ordering':'thinking');
+  setError(null);
+  if (order) setTestOrderError(null);
   try {
-   const reply = await api.sendTurn(sessionId,{clientTurnId,text});
-   if(currentSession.current===sessionId) {
-    // The patient's words are shown and spoken; requested test results follow as silent result messages.
+   const reply = await api.sendTurn(sessionId, request);
+   if (currentSession.current!==sessionId) return;
+   const testResults = reply.results ?? [];
+   const results: Message[] = testResults
+    .filter(result=>!order || result.test===order.test)
+    .map((result,index)=>({id:`${reply.turnId}-result-${index}`,speaker:'result',test:result.test,label:result.label,text:result.text}));
+   if (order) {
+    if (!results.length) {
+     setTestOrderError('No result came back for this test. Try again.');
+     return;
+    }
+    pendingTestOrders.current.delete(order.test);
+    setMessages(m=>[...m,{id:request.clientTurnId,speaker:'order',text:`Ordered ${order.label}`},...results]);
+    testPicker.current?.close();
+   } else {
     if (reply.patient.text) showReply(reply.turnId, reply.patient, performance.now()-sentAt);
-    const results: Message[] = (reply.results ?? []).map((result,index)=>({id:`${reply.turnId}-result-${index}`,speaker:'result',test:result.test,label:result.label,text:result.text}));
     if (results.length) setMessages(m=>[...m,...results]);
    }
-  } catch (e) { if(currentSession.current===sessionId) setError(errorText(e)); }
+  } catch (e) {
+   if (currentSession.current!==sessionId) return;
+   if (order) setTestOrderError(errorText(e));
+   else setError(errorText(e));
+  }
   finally { if(currentSession.current===sessionId) setBusy(null); }
  }
  /** Opens the note. The session stays active, so the student can go back and ask more until they submit. */
@@ -258,7 +304,36 @@ export default function Page() {
   {screen==='preparation'&&<section className="flow"><button className="back" onClick={()=>setScreen(chosenCase?'creator':'home')}><ChevronLeft size={18}/>{chosenCase?'Case creator':'Medical fields'}</button><div className="specialty-label"><Lungs size={22}/>Pulmonology</div><h1 ref={heading} tabIndex={-1}>Prepare your practice<span className="mint-dot">.</span></h1><p className="large-muted">{chosenCase?`You’ll meet ${chosenCase.displayName}, ${chosenCase.age}, from the case creator.`:'You’ll meet a randomly chosen patient.'}</p><div className="preparation-panel"><div className="section-heading"><h2>Choose difficulty</h2></div><div role="radiogroup" aria-label="Choose difficulty">{difficulties.map(d=><button key={d.value} role="radio" aria-checked={difficulty===d.value} className={`difficulty ${difficulty===d.value?'chosen':''}`} onClick={()=>setDifficulty(d.value)}><span className="radio">{difficulty===d.value&&<span/>}</span><span><strong>{d.label}</strong><small>{d.description}</small></span></button>)}</div><button className="primary full" disabled={!difficulty||busy==='starting'} onClick={start}>{busy==='starting'?'Finding a patient…':'Start examination'}</button>{!difficulty&&<p className="hint">Select one patient behavior to continue</p>}{errorMessage}</div></section>}
   {screen==='interview'&&session&&<section className="interview"><div className="interview-heading"><button className="icon-button" aria-label="Leave examination" onClick={()=>setLeaveOpen(true)}><ChevronLeft/></button><h1 ref={heading} tabIndex={-1}>Patient interview</h1><button className="end-button" disabled={busy!==null} onClick={openNote}>Assess patient</button></div><div className="patient-bar"><span className="patient-avatar">{initial}</span><div><div className="patient-name-row"><strong>{session.patient.displayName}</strong><button ref={notesButton} type="button" className="clinical-notes-button" aria-expanded={notesOpen} aria-controls="clinical-notes" onClick={()=>setNotesOpen(open=>!open)}><ClipboardList size={17} aria-hidden="true"/>Clinical notes</button></div><small>{session.patient.age} years · {session.patient.sex==='female'?'Female':'Male'}</small></div><span className="level">{session.difficulty==='easy'?'Easy':'Hard'}</span>{session.opening.audioUrl&&<button type="button" className="icon-button voice-toggle captions" aria-pressed={synced} aria-label={synced?'Show replies instantly instead of with the voice':'Show replies word by word with the voice'} title={synced?'Subtitles synced with the voice':'Text shown instantly'} onClick={toggleSynced}>{synced?<Captions size={18}/>:<CaptionsOff size={18}/>}</button>}{session.opening.audioUrl&&<button type="button" className="icon-button voice-toggle mute" aria-pressed={muted} aria-label={muted?'Turn the patient’s voice on':'Mute the patient’s voice'} title={muted?'Voice off':'Voice on'} onClick={toggleMuted}>{muted?<VolumeX size={18}/>:<Volume2 size={18}/>}</button>}</div><DemoBanner source={session.replySource}/>{!session.opening.audioUrl&&<p className="voice-note" role="note"><VolumeX size={16} aria-hidden="true"/>The patient’s voice is off on this server, so replies are shown as text only.</p>}<div className={`interview-body${notesOpen?' notes-open':''}`}><div className="conversation" role="log" aria-label="Conversation"><p className="conversation-label">PULMONOLOGY PRACTICE</p>{messages.map(m=>m.speaker==='result'
    ?<div className="message result" key={m.id}><span className="bubble-avatar" aria-hidden="true"><ClipboardList size={14}/></span><div><small>Test result · {m.label}</small><p>{m.text}</p></div></div>
-   :<div className={`message ${m.speaker}`} key={m.id}><span className="bubble-avatar">{m.speaker==='patient'?initial:'S'}</span><div><small>{m.speaker==='patient'?session.patient.displayName:'You'}</small>{revealed[m.id]===undefined?<p>{m.text}</p>:<p><span aria-hidden="true">{(replyWords.current.get(m.id) ?? []).slice(0,revealed[m.id]).join('') || '…'}</span><span className="sr-only">{m.text}</span></p>}{m.speaker==='patient'&&m.audioUrl&&<VoiceControls state={audioStates[m.id]} onPlay={()=>playReply(m)} onStop={()=>player.current?.stop()}/>}</div></div>)}{thinking&&<p className="thinking" role="status">{session.patient.displayName} is thinking<span>…</span></p>}<div ref={bottom}/></div>{notesOpen&&<aside id="clinical-notes" className="clinical-notes" aria-labelledby="clinical-notes-title" onKeyDown={e=>{if(e.key==='Escape'){setNotesOpen(false);notesButton.current?.focus();}}}><div className="clinical-notes-heading"><h2 id="clinical-notes-title">Clinical notes</h2><button type="button" className="icon-button" aria-label="Close clinical notes" onClick={()=>{setNotesOpen(false);notesButton.current?.focus();}}><X size={17}/></button></div><VitalsList vitals={vitals}/></aside>}</div>{errorMessage}<form className="composer" onSubmit={send}><label className="sr-only" htmlFor="question">Ask {name} a question</label><input id="question" autoComplete="off" maxLength={limits.turnTextMaxChars} placeholder={`Ask ${name} a question or request a test…`} value={input} onChange={e=>setInput(e.target.value)}/><button aria-label="Send message" disabled={!input.trim()||busy!==null}><Send size={20}/></button></form></section>}
+   :<div className={`message ${m.speaker==='order'?'student':m.speaker}`} key={m.id}><span className="bubble-avatar">{m.speaker==='patient'?initial:'S'}</span><div><small>{m.speaker==='patient'?session.patient.displayName:'You'}</small>{revealed[m.id]===undefined?<p>{m.text}</p>:<p><span aria-hidden="true">{(replyWords.current.get(m.id) ?? []).slice(0,revealed[m.id]).join('') || '…'}</span><span className="sr-only">{m.text}</span></p>}{m.speaker==='patient'&&m.audioUrl&&<VoiceControls state={audioStates[m.id]} onPlay={()=>playReply(m)} onStop={()=>player.current?.stop()}/>}</div></div>)}{thinking&&<p className="thinking" role="status">{session.patient.displayName} is thinking<span>…</span></p>}<div ref={bottom}/></div>{notesOpen&&<aside id="clinical-notes" className="clinical-notes" aria-labelledby="clinical-notes-title" onKeyDown={e=>{if(e.key==='Escape'){setNotesOpen(false);notesButton.current?.focus();}}}><div className="clinical-notes-heading"><h2 id="clinical-notes-title">Clinical notes</h2><button type="button" className="icon-button" aria-label="Close clinical notes" onClick={()=>{setNotesOpen(false);notesButton.current?.focus();}}><X size={17}/></button></div><VitalsList vitals={vitals}/></aside>}</div>{errorMessage}
+   <form className="composer" onSubmit={send}>
+    {testOptions&&<button type="button" className="order-test-button" aria-haspopup="dialog" aria-controls="test-picker" disabled={busy!==null&&!ordering} onClick={openTestPicker}>
+     <TestTubes size={16} aria-hidden="true"/>Order test
+    </button>}
+    <label className="sr-only" htmlFor="question">Ask {name} a question</label>
+    <input id="question" autoComplete="off" maxLength={limits.turnTextMaxChars} placeholder={testOptions?'Ask a question…':`Ask ${name} a question or request a test…`} value={input} onChange={e=>setInput(e.target.value)}/>
+    <button aria-label="Send message" disabled={!input.trim()||busy!==null}><Send size={20}/></button>
+   </form>
+   {testOptions&&<dialog id="test-picker" className="test-picker" ref={testPicker} aria-labelledby="test-picker-title" onCancel={e=>{if (ordering) e.preventDefault();}}>
+    <h2 id="test-picker-title">Order a test</h2>
+    <form onSubmit={orderTest}>
+     {testOptions.length>0?<fieldset className="test-options" disabled={ordering}>
+      <legend>Available tests for this patient</legend>
+      <div className="test-options-list">
+       {testOptions.map(option=><label className="test-option" key={option.test}>
+        <input type="radio" name="test-option" value={option.test} checked={selectedTestKey===option.test} onChange={()=>{setSelectedTestKey(option.test);setTestOrderError(null);}}/>
+        {option.label}
+       </label>)}
+      </div>
+     </fieldset>:<p>No tests are available for this patient.</p>}
+     {testOrderError&&<p className="error-text" role="alert">{testOrderError}</p>}
+     <span className="sr-only" role="status">{ordering?'Ordering test…':''}</span>
+     <div className="dialog-actions">
+      <button type="button" className="secondary" disabled={ordering} onClick={()=>testPicker.current?.close()}>Cancel</button>
+      {testOptions.length>0&&<button type="submit" className="primary" disabled={!selectedTest} aria-disabled={ordering}>{ordering?'Ordering…':'Order selected test'}</button>}
+     </div>
+    </form>
+   </dialog>}
+  </section>}
   {screen==='diagnosis'&&session&&<div className={`note-layout${notesOpen?' notes-open':''}`}><section className="flow"><button className="back note-back" disabled={busy!==null} onClick={()=>setScreen('interview')}><ChevronLeft size={18}/>Back to interview</button><p className="eyebrow">STEP 2 OF 3</p><progress value={2} max={3}/><div className="note-title-row"><h1 ref={heading} tabIndex={-1}>Write your<br/>visit note.</h1><button ref={noteNotesButton} type="button" className="clinical-notes-button" aria-expanded={notesOpen} aria-controls="note-side" onClick={()=>setNotesOpen(open=>!open)}><ClipboardList size={17} aria-hidden="true"/>Clinical notes</button></div><p className="subtitle">Document the visit the way a pulmonologist would. Write down only what you learned in this interview.</p>
    <dl className="note-header"><div><dt>Patient</dt><dd>{session.patient.displayName}, {session.patient.age} years, {session.patient.sex}</dd></div><div><dt>Visit</dt><dd>Pulmonology outpatient · {new Date().toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'})}</dd></div><div><dt>Interview</dt><dd>{questionCount} {questionCount===1?'question':'questions'} · {findings.length} {findings.length===1?'result':'results'}</dd></div></dl>
    <form onSubmit={submitAssessment}>
@@ -268,7 +343,12 @@ export default function Page() {
     <NoteSection id="note-assessment" title="Assessment" german="Beurteilung" hint="Why the history and findings point to your diagnosis, and what speaks against the alternatives."><textarea aria-labelledby="note-assessment-title" aria-describedby="note-assessment-hint" value={assessment.rationale} onChange={updateNote('rationale')} placeholder="Your clinical reasoning" rows={4} maxLength={limits.rationaleMaxChars}/></NoteSection>
     <NoteSection id="note-plan" title="Plan" german="Procedere" hint="Further diagnostics, treatment and follow-up."><textarea aria-labelledby="note-plan-title" aria-describedby="note-plan-hint" value={assessment.nextStep} onChange={updateNote('nextStep')} placeholder="What happens next?" rows={3} maxLength={limits.nextStepMaxChars}/></NoteSection>
     <button className="primary full" disabled={!assessmentComplete||busy!==null}>{busy==='submitting'?'Submitting…':'Submit visit note'}</button>{!assessmentComplete&&<p className="hint">Still missing: {missingSections.join(', ')}</p>}{errorMessage}</form></section>{notesOpen&&<aside id="note-side" className="clinical-notes note-side" aria-labelledby="note-side-title" onKeyDown={e=>{if(e.key==='Escape'){setNotesOpen(false);noteNotesButton.current?.focus();}}}><div className="clinical-notes-heading"><h2 id="note-side-title">Clinical notes</h2><button type="button" className="icon-button" aria-label="Close clinical notes" onClick={()=>{setNotesOpen(false);noteNotesButton.current?.focus();}}><X size={17}/></button></div><VitalsList vitals={vitals} emptyText="No vitals measured in this interview."/></aside>}</div>}
-  {screen==='feedback'&&feedback&&<section className="flow"><p className="eyebrow">STEP 3 OF 3</p><progress value={3} max={3}/><h1 ref={heading} tabIndex={-1}>Every conversation<br/>is progress.</h1><div className={`summary feedback-summary${feedback.diagnosisMatches?' correct':''}`}><CheckCircle2 size={32}/><div><h2>Practice feedback</h2><p>{feedback.summary}</p></div></div><DemoBanner source={session?.replySource}/><div className="info-card note-text"><h3>Your visit note</h3>{assessment.history.trim()&&<p><strong>History:</strong> {assessment.history.trim()}</p>}<p><strong>Diagnosis:</strong> {assessment.workingDiagnosis.trim()} ({certaintyLabels[assessment.diagnosisCertainty].toLowerCase()})</p>{assessment.differentials.trim()&&<p><strong>Differential diagnoses:</strong> {assessment.differentials.trim()}</p>}<p><strong>Assessment:</strong> {assessment.rationale.trim()}</p><p><strong>Plan:</strong> {assessment.nextStep.trim()}</p></div><div className="info-card"><h3>Expected diagnosis</h3><p>{feedback.expectedDiagnosis}</p></div><div className="info-card"><h3>Key findings</h3><ul>{feedback.keyFindings.map(item=><li key={item}>{item}</li>)}</ul></div>{feedback.strengths.length>0&&<div className="info-card"><h3>What went well</h3><ul>{feedback.strengths.map(item=><li key={item}>{item}</li>)}</ul></div>}{feedback.improvements.length>0&&<div className="info-card"><h3>What to work on</h3><ul>{feedback.improvements.map(item=><li key={item}>{item}</li>)}</ul></div>}<button className="primary full" onClick={()=>{currentSession.current=null;setSession(null);setDifficulty(null);setChosenCase(null);setScreen('home');}}>Back to medical fields</button></section>}
+  {screen==='feedback'&&feedback&&<section className="flow"><p className="eyebrow">STEP 3 OF 3</p><progress value={3} max={3}/><h1 ref={heading} tabIndex={-1}>Every conversation<br/>is progress.</h1><div className={`summary feedback-summary${feedback.diagnosisMatches?' correct':''}`}><CheckCircle2 size={32}/><div><h2>Practice feedback</h2><p>{feedback.summary}</p></div></div><DemoBanner source={session?.replySource}/><div className="info-card note-text"><h3>Your visit note</h3>{assessment.history.trim()&&<p><strong>History:</strong> {assessment.history.trim()}</p>}<p><strong>Diagnosis:</strong> {assessment.workingDiagnosis.trim()} ({certaintyLabels[assessment.diagnosisCertainty].toLowerCase()})</p>{assessment.differentials.trim()&&<p><strong>Differential diagnoses:</strong> {assessment.differentials.trim()}</p>}<p><strong>Assessment:</strong> {assessment.rationale.trim()}</p><p><strong>Plan:</strong> {assessment.nextStep.trim()}</p></div><div className="info-card"><h3>Expected diagnosis</h3><p>{feedback.expectedDiagnosis}</p></div><div className="info-card"><h3>Key findings</h3><ul>{feedback.keyFindings.map(item=><li key={item}>{item}</li>)}</ul></div>
+   {!!feedback.testsReviewed?.length&&<section className="info-card tests-reviewed" aria-labelledby="tests-reviewed-title">
+    <h3 id="tests-reviewed-title">Tests reviewed</h3>
+    <dl>{feedback.testsReviewed.map(result=><div key={result.test}><dt>{result.label}</dt><dd>{result.text}</dd></div>)}</dl>
+   </section>}
+   {feedback.strengths.length>0&&<div className="info-card"><h3>What went well</h3><ul>{feedback.strengths.map(item=><li key={item}>{item}</li>)}</ul></div>}{feedback.improvements.length>0&&<div className="info-card"><h3>What to work on</h3><ul>{feedback.improvements.map(item=><li key={item}>{item}</li>)}</ul></div>}<button className="primary full" onClick={()=>{currentSession.current=null;setSession(null);setDifficulty(null);setChosenCase(null);setScreen('home');}}>Back to medical fields</button></section>}
   {screen==='creator'&&<CaseCreator onPractice={practiseCase}/>}
   {screen==='profile'&&<section className="flow"><p className="eyebrow">YOUR WORKSPACE</p><h1 ref={heading} tabIndex={-1}>Profile</h1><div className="profile-card"><span className="profile-avatar">MM</span><h2>Max Mustermann</h2><p>Medical student</p></div><div className="info-card profile-details"><h3>Student details</h3>{[{icon:Mail,label:'Email',value:'max.mustermann@example.com'},{icon:GraduationCap,label:'Semester',value:'3rd semester'},{icon:Stethoscope,label:'Program',value:'Medicine'}].map(({icon:Icon,label,value})=><div className="profile-row" key={label}><Icon size={22}/><div><small>{label}</small><p>{value}</p></div></div>)}</div><p className="hint">Demo profile information</p></section>}
   </main><footer>VIP Practice <span>Learn with curiosity. Practice with confidence.</span></footer></div>

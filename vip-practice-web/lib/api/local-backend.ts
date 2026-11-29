@@ -23,6 +23,13 @@ import {
   type TurnResponse,
 } from './contract.ts';
 
+/** A recorded investigation, formatted for display. */
+export type CaseTest = { key: string; label: string; text: string; abnormal: boolean };
+
+export function toTestResult({ key, label, text }: CaseTest): TestResult {
+  return { test: key, label, text };
+}
+
 export type LocalCase = {
   caseId: string;
   patient: PatientInfo;
@@ -31,6 +38,8 @@ export type LocalCase = {
   answers: Record<Difficulty, string[]>;
   expectedDiagnosis: string;
   keyFindings: string[];
+  /** Results for tests that can be ordered in this interview. */
+  tests?: readonly CaseTest[];
 };
 
 /** One finished question and reply, kept for later replies and for the feedback. */
@@ -50,7 +59,7 @@ export type Reply = Omit<TranscriptEntry, 'question' | 'reply'> & { text: string
 /** Produces the replies and the feedback for one session. */
 export type SessionResponder = {
   reply(question: string, history: readonly TranscriptEntry[]): Promise<Reply>;
-  feedback(assessment: AssessmentRequest, history: readonly TranscriptEntry[]): Promise<Feedback>;
+  feedback(assessment: AssessmentRequest, history: readonly TranscriptEntry[], testsReviewed: readonly TestResult[]): Promise<Feedback>;
 };
 export type ResponderFactory<C extends LocalCase> = (caseData: C, difficulty: Difficulty) => SessionResponder;
 
@@ -136,8 +145,10 @@ function toApiError(error: unknown): ApiError {
   return new ApiError('service_unavailable', message, retryable, status);
 }
 
-function invalidText(value: unknown, maxChars: number): boolean {
-  return typeof value !== 'string' || value.trim().length === 0 || value.trim().length > maxChars;
+function validText(value: unknown, maxChars: number): value is string {
+  if (typeof value !== 'string') return false;
+  const length = value.trim().length;
+  return length > 0 && length <= maxChars;
 }
 
 /** An optional note section may be missing or empty, but not too long or not text. */
@@ -151,6 +162,8 @@ type LocalSession = {
   status: SessionStatus;
   responder: SessionResponder;
   history: TranscriptEntry[];
+  orderableTests: ReadonlyMap<string, TestResult>;
+  reviewedTests: Map<string, TestResult>;
   turns: Map<string, Promise<TurnResponse>>;
   turnInProgress: boolean;
   ended?: EndSessionResponse;
@@ -177,12 +190,15 @@ export function createLocalApi<C extends LocalCase>(
       if (caseId !== undefined && typeof caseId !== 'string') return fail('invalid_request', 'caseId must be text.');
       const caseData = caseId ? cases.find(item => item.caseId === caseId) : nextCase();
       if (!caseData) return fail('invalid_request', 'No case exists with this ID.');
+      const orderableTests = new Map((caseData.tests ?? []).map(test => [test.key, toTestResult(test)]));
       const session: LocalSession = {
         id: newId('ses'),
         difficulty,
         status: 'active',
         responder: responder(caseData, difficulty),
         history: [],
+        orderableTests,
+        reviewedTests: new Map(),
         turns: new Map(),
         turnInProgress: false,
       };
@@ -195,6 +211,7 @@ export function createLocalApi<C extends LocalCase>(
         patient: { ...caseData.patient },
         opening: { text: caseData.opening[difficulty], audioUrl: null },
         createdAt: new Date().toISOString(),
+        availableTests: [...orderableTests.values()].map(({ test, label }) => ({ test, label })),
         replySource,
       };
       return response;
@@ -204,32 +221,50 @@ export function createLocalApi<C extends LocalCase>(
       const session = sessions.get(sessionId);
       if (!session) return fail('session_not_found');
       // A repeated clientTurnId gets the original reply instead of a second one.
-      const previous = session.turns.get(request?.clientTurnId);
+      const clientTurnId = request?.clientTurnId;
+      const previous = session.turns.get(clientTurnId);
       if (previous) return previous;
       if (session.status !== 'active') return fail('session_ended');
       if (session.turnInProgress) return fail('turn_in_progress');
       if (session.history.length >= limits.maxTurnsPerSession) return fail('turn_limit_reached');
-      if (invalidText(request?.clientTurnId, 200)) return fail('invalid_request', 'clientTurnId is missing.');
-      if (invalidText(request.text, limits.turnTextMaxChars)) {
-        return fail('invalid_request', `Questions must be 1–${limits.turnTextMaxChars} characters long.`);
+      if (!validText(clientTurnId, 200)) return fail('invalid_request', 'clientTurnId is missing.');
+
+      let question: string;
+      let orderedTest: TestResult | undefined;
+      if (Object.hasOwn(request, 'testKey')) {
+        if (Object.hasOwn(request, 'text')) return fail('invalid_request', 'Send a question or a test order.');
+        orderedTest = typeof request.testKey === 'string' ? session.orderableTests.get(request.testKey) : undefined;
+        if (!orderedTest) return fail('invalid_request', 'Choose a test available for this interview.');
+        question = `Order ${orderedTest.label}`;
+      } else {
+        if (!validText(request.text, limits.turnTextMaxChars)) {
+          return fail('invalid_request', `Questions must be 1–${limits.turnTextMaxChars} characters long.`);
+        }
+        question = request.text.trim();
       }
 
-      const question = request.text.trim();
       session.turnInProgress = true;
       const reply = (async (): Promise<TurnResponse> => {
         await wait();
-        const answer = await session.responder.reply(question, session.history).catch(error => {
-          throw toApiError(error);
-        });
+        const answer: Reply = orderedTest
+          ? { text: '', intent: 'tests', answerIds: [], tests: [orderedTest.test], results: [{ ...orderedTest }] }
+          : await session.responder.reply(question, session.history).catch(error => {
+            throw toApiError(error);
+          });
         const { text, intent, answerIds, tests, results } = answer;
         session.history.push({ question, reply: text, intent, answerIds, tests });
-        return { turnId: newId('turn'), clientTurnId: request.clientTurnId, patient: { text, audioUrl: null }, results };
+        for (const result of results) {
+          if (tests.includes(result.test) && !session.reviewedTests.has(result.test)) {
+            session.reviewedTests.set(result.test, { ...result });
+          }
+        }
+        return { turnId: newId('turn'), clientTurnId, patient: { text, audioUrl: null }, results };
       })().finally(() => {
         session.turnInProgress = false;
       });
-      session.turns.set(request.clientTurnId, reply);
+      session.turns.set(clientTurnId, reply);
       // A failed turn is forgotten, so the same clientTurnId can be retried.
-      reply.catch(() => session.turns.delete(request.clientTurnId));
+      reply.catch(() => session.turns.delete(clientTurnId));
       return reply;
     },
 
@@ -251,9 +286,9 @@ export function createLocalApi<C extends LocalCase>(
       if (session.status === 'active') return fail('session_not_ended');
       if (session.status === 'assessed') return fail('assessment_already_submitted');
       if (
-        invalidText(request?.workingDiagnosis, limits.workingDiagnosisMaxChars) ||
-        invalidText(request.rationale, limits.rationaleMaxChars) ||
-        invalidText(request.nextStep, limits.nextStepMaxChars)
+        !validText(request?.workingDiagnosis, limits.workingDiagnosisMaxChars) ||
+        !validText(request.rationale, limits.rationaleMaxChars) ||
+        !validText(request.nextStep, limits.nextStepMaxChars)
       ) {
         return fail('invalid_request', 'Fill in the working diagnosis, rationale and next step.');
       }
@@ -276,11 +311,15 @@ export function createLocalApi<C extends LocalCase>(
       // If the feedback fails, the session stays ended, so the student can submit again without losing anything.
       const grading = (async (): Promise<AssessmentResponse> => {
         await wait();
-        const feedback = await session.responder.feedback(assessment, session.history).catch(error => {
+        const testsReviewed = [...session.reviewedTests.values()];
+        const feedback = await session.responder.feedback(assessment, session.history, testsReviewed).catch(error => {
           throw toApiError(error);
         });
         session.status = 'assessed';
-        return { assessmentId: newId('asm'), sessionId, status: 'assessed', submittedAt: new Date().toISOString(), feedback };
+        return {
+          assessmentId: newId('asm'), sessionId, status: 'assessed', submittedAt: new Date().toISOString(),
+          feedback: { ...feedback, testsReviewed },
+        };
       })().finally(() => {
         session.grading = undefined;
       });

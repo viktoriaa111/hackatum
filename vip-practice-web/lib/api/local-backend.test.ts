@@ -82,6 +82,7 @@ test('a new session hides the diagnosis', async () => {
   const session = await api.createSession({ difficulty: 'easy' });
   assert.equal(session.status, 'active');
   assert.equal(session.opening.audioUrl, null);
+  assert.deepEqual(session.availableTests, []);
   assert.doesNotMatch(JSON.stringify(session), /asthma/i);
 });
 
@@ -119,6 +120,24 @@ test('an interview stops at the question limit', async () => {
   const { sessionId } = await api.createSession({ difficulty: 'easy' });
   for (let i = 0; i < limits.maxTurnsPerSession; i++) await api.sendTurn(sessionId, turn(`Question ${i}`));
   await rejectsWith(api.sendTurn(sessionId, turn('One more?')), 'turn_limit_reached');
+});
+
+test('test orders share the turn lock and limit with typed questions', async () => {
+  const caseData = { ...sampleCase, tests: [{ key: 'temperature', label: 'Temperature', text: '36.8 °C', abnormal: false }] };
+  const api = createLocalApi([caseData], { delayMs: 0 });
+  const { sessionId } = await api.createSession({ difficulty: 'easy' });
+  for (let i = 0; i < limits.maxTurnsPerSession - 2; i++) await api.sendTurn(sessionId, turn(`Question ${i}`));
+  const order = () => ({ clientTurnId: crypto.randomUUID(), testKey: 'temperature' });
+  const question = api.sendTurn(sessionId, turn('Can I continue?'));
+  await rejectsWith(api.sendTurn(sessionId, order()), 'turn_in_progress');
+  await question;
+  const result = api.sendTurn(sessionId, order());
+  await rejectsWith(api.sendTurn(sessionId, turn('One more?')), 'turn_in_progress');
+  await rejectsWith(api.endSession(sessionId), 'turn_in_progress');
+  await result;
+  await rejectsWith(api.sendTurn(sessionId, order()), 'turn_limit_reached');
+  assert.equal((await api.endSession(sessionId)).turnCount, limits.maxTurnsPerSession);
+  await rejectsWith(api.sendTurn(sessionId, order()), 'session_ended');
 });
 
 test('a failed reply is a retryable error, and the same clientTurnId can be sent again', async t => {
@@ -161,6 +180,7 @@ test('the assessment needs an ended session and all three fields, then reveals t
   assert.equal(result.status, 'assessed');
   assert.equal(result.feedback.expectedDiagnosis, 'Chronic obstructive lung disease');
   assert.deepEqual(result.feedback.keyFindings, sampleCase.keyFindings);
+  assert.deepEqual(result.feedback.testsReviewed, []);
   assert.match(result.feedback.summary, /^Demo feedback/);
   await rejectsWith(api.submitAssessment(sessionId, assessment), 'assessment_already_submitted');
 });

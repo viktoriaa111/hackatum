@@ -22,6 +22,18 @@ test('sends JSON to the contract route and returns the response', async () => {
   assert.equal(calls[0].init?.body, JSON.stringify({ clientTurnId: 'c1', text: 'Hello' }));
 });
 
+test('orders an exact clinical test as a structured chat turn', async () => {
+  const calls: Call[] = [];
+  const result = { test: 'spirometry', label: 'Spirometry', text: 'FEV₁/FVC 0.65' };
+  const api = createHttpApi('http://api.test', fakeFetch(200, {
+    turnId: 't2', clientTurnId: 'c2', patient: { text: '', audioUrl: null }, results: [result],
+  }, calls));
+  const reply = await api.sendTurn('s1', { clientTurnId: 'c2', testKey: 'spirometry' });
+  assert.equal(calls[0].url, 'http://api.test/sessions/s1/turns');
+  assert.equal(calls[0].init?.body, JSON.stringify({ clientTurnId: 'c2', testKey: 'spirometry' }));
+  assert.deepEqual(reply.results, [result]);
+});
+
 test('ending a session sends no body', async () => {
   const calls: Call[] = [];
   const api = createHttpApi('http://api.test', fakeFetch(200, { sessionId: 's1', status: 'ended', turnCount: 0, endedAt: '' }, calls));

@@ -42,7 +42,10 @@ function makeDataset() {
   writeJson(dir, 'assessment.json', [
     {
       id: 'p-bronchitis', diagnosis: { description: 'Acute bronchitis' },
-      clinical_results: { chest_ct: { label: 'Chest CT', status: 'normal', value: 'No lesion.' } },
+      clinical_results: {
+        chest_ct: { label: 'Chest CT', status: 'normal', value: 'No lesion.' },
+        spirometry: { label: 'Spirometry', status: 'normal', value: null },
+      },
     },
     {
       id: 'p-asthma', diagnosis: { description: 'Asthma' },
@@ -54,6 +57,9 @@ function makeDataset() {
         temperature: { label: 'Temperature', status: 'normal', unit: 'Cel', value: 36.8 },
         sweat_chloride: { label: 'Sweat chloride', status: 'normal', unit: 'mmol/L', value: 20 },
         chest_ct: { label: 'Chest CT', status: 'abnormal', value: 'A spiculated nodule  2 cm  is present.' },
+        lung_pathology: { label: 'Lung pathology', status: 'not_indicated', value: 'Biopsy was not indicated.' },
+        heart_rate: { label: 'Heart rate', status: 'normal', value: null },
+        lung_exam: { label: 'Lung exam', status: 'normal', value: ' ' },
       },
     },
   ]);
@@ -120,7 +126,16 @@ test('a patient with only normal results gets a clear key finding', () => {
   assert.equal(bronchitis?.patient.sex, 'male');
   assert.deepEqual(bronchitis?.answers.hard, ['Talking makes it worse.']);
   assert.deepEqual(bronchitis?.priorTests, []);
+  assert.deepEqual(bronchitis?.tests.map(test => test.key), ['chest_ct']);
   assert.match(bronchitis?.keyFindings[0] ?? '', /^No abnormal findings/);
+});
+
+test('skips current investigations without a recorded result', () => {
+  const asthma = loadDatasetCases(makeDataset()).find(item => item.caseId === 'p-asthma');
+  assert.ok(asthma);
+  for (const key of ['lung_pathology', 'heart_rate', 'lung_exam']) {
+    assert.equal(asthma.tests.some(item => item.key === key), false, key);
+  }
 });
 
 test('keeps prior results available as chart requests and filters the target diagnosis out of history', () => {
