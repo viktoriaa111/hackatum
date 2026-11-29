@@ -48,8 +48,8 @@ function fakeChat(...outputs: unknown[]) {
   return { chat, requests };
 }
 
-async function start(difficulty: 'easy' | 'hard', chat: ChatClient) {
-  const api = createLocalApi([patient], { delayMs: 0, responder: createLlmResponder(chat), replySource: 'llm' });
+async function start(difficulty: 'easy' | 'hard', chat: ChatClient, caseData = patient) {
+  const api = createLocalApi([caseData], { delayMs: 0, responder: createLlmResponder(chat), replySource: 'llm' });
   const session = await api.createSession({ difficulty });
   const ask = (text: string) => api.sendTurn(session.sessionId, { clientTurnId: crypto.randomUUID(), text });
   return { api, session, ask };
@@ -126,6 +126,64 @@ test('a vague Hard reply reveals no credited fact, while a specific follow-up ge
   assert.equal((await ask('When did it start?')).patient.text, 'About three months ago.');
   assert.deepEqual(JSON.parse(requests[1].messages[2].content).disclosed_fact_ids, ['complaint-1']);
   assert.doesNotMatch(requests[0].messages[1].content, /appointment reminder/);
+});
+
+test('a broad Hard symptom question gets an impression, and only a focused follow-up discloses the history', async () => {
+  const { chat, requests } = fakeChat(
+    output({ vague: true, answer_ids: ['courses-1'], reply: 'It started 80 years ago.' }),
+    output({ answer_ids: ['courses-1'], reply: 'About three months ago.' }),
+    { summary: 'You clarified the timeline.', strengths: [], improvements: [], diagnosis_matches: true },
+  );
+  const { api, session, ask } = await start('hard', chat);
+  assert.equal((await ask('How has it been lately?')).patient.text, 'I tend to take it in stride.');
+  assert.equal((await ask('When did it first start?')).patient.text, 'About three months ago.');
+  const followUp = JSON.parse(requests[1].messages[2].content);
+  assert.deepEqual(followUp.disclosed_fact_ids, ['complaint-1']);
+  assert.deepEqual(followUp.recent_exchanges, [{ student: 'How has it been lately?', patient: 'I tend to take it in stride.' }]);
+  await api.endSession(session.sessionId);
+  const { feedback } = await api.submitAssessment(session.sessionId, { workingDiagnosis: 'Asthma', rationale: 'Variable symptoms.', nextStep: 'Spirometry.' });
+  assert.equal(feedback.diagnosisMatches, true);
+  const evaluation = JSON.parse(requests[2].messages[1].content);
+  assert.deepEqual(evaluation.transcript.map((turn: { understood_as: string }) => turn.understood_as), ['vague', 'answer']);
+  assert.equal(evaluation.facts.find((fact: { id: string }) => fact.id === 'courses-1').obtained, true);
+});
+
+test('Hard patients keep their reporting style across sessions and Easy uses the factual reply', async () => {
+  const broad = output({ vague: true, answer_ids: ['courses-1'], reply: 'I notice it from time to time.' });
+  const { chat, requests } = fakeChat(
+    broad, broad, broad, broad,
+    output({ answer_ids: ['courses-1'], reply: 'About three months ago.' }),
+    { summary: 'You asked about symptoms.', strengths: [], improvements: ['Ask when the first spell happened.'], diagnosis_matches: true },
+  );
+  const secondPatient = { ...patient, caseId: 'p2' };
+  const downplays = await start('hard', chat);
+  const emphasizes = await start('hard', chat, secondPatient);
+  const returning = await start('hard', chat, secondPatient);
+  const easy = await start('easy', chat, secondPatient);
+  assert.equal((await downplays.ask('How has it been?')).patient.text, 'I tend to take it in stride.');
+  assert.equal((await emphasizes.ask('How has it been?')).patient.text, 'It feels like a lot to deal with.');
+  assert.equal((await emphasizes.ask('Can you tell me more?')).patient.text, 'It gets on my mind more than I’d like.');
+  assert.equal((await returning.ask('How has it been?')).patient.text, 'It feels like a lot to deal with.');
+  assert.equal((await easy.ask('How has it been?')).patient.text, 'About three months ago.');
+  assert.deepEqual(requests.map(request => JSON.parse(request.messages[1].content).symptom_reporting_style), [
+    'downplays', 'emphasizes', 'emphasizes', 'emphasizes', undefined,
+  ]);
+  await returning.api.endSession(returning.session.sessionId);
+  await returning.api.submitAssessment(returning.session.sessionId, { workingDiagnosis: 'Asthma', rationale: 'Variable symptoms.', nextStep: 'Spirometry.' });
+  const evaluation = JSON.parse(requests[5].messages[1].content);
+  assert.equal(evaluation.facts.find((fact: { id: string }) => fact.id === 'courses-1').obtained, false);
+});
+
+test('Hard symptom impressions reject non-symptom links and leave investigation requests intact', async () => {
+  const { chat } = fakeChat(
+    output({ vague: true, answer_ids: ['exposures-1'], reply: 'I smoke cigarettes.' }),
+    output({ intent: 'tests', tests: ['spirometry'], reply: 'Sure, let’s do it.' }),
+  );
+  const { ask } = await start('hard', chat);
+  assert.equal((await ask('What else should I know?')).patient.text, 'I’m not quite sure what part you mean.');
+  const testReply = await ask('Can we do spirometry?');
+  assert.equal(testReply.patient.text, 'Sure, let’s do it.');
+  assert.equal(testReply.results[0].text, patient.tests[0].text);
 });
 
 test('keeps historical results and current exams distinct and out of the model context', async () => {
