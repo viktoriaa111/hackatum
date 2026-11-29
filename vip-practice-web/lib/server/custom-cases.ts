@@ -130,11 +130,34 @@ function readSaved(dir: string): SavedCase[] {
   return Array.isArray(data.cases) ? data.cases : [];
 }
 
-/** Appends a case to custom-cases.json, writing a temporary file first so a crash can't truncate it. */
-export function saveCustomCase(dir: string, draft: CaseDraft, id = `custom-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`): DatasetCase {
-  const saved = [...readSaved(dir), { id, createdAt: new Date().toISOString(), draft }];
+/** Writes custom-cases.json through a temporary file, so a crash can't truncate it. */
+function writeSaved(dir: string, saved: SavedCase[]) {
   const file = path.join(dir, CUSTOM_CASES_FILE);
   writeFileSync(`${file}.tmp`, `${JSON.stringify({ cases: saved }, null, 2)}\n`);
   renameSync(`${file}.tmp`, file);
+}
+
+const notFound = () => new ApiError('invalid_request', 'No teacher case exists with this ID.', false, 404);
+
+/** Appends a case to custom-cases.json. */
+export function saveCustomCase(dir: string, draft: CaseDraft, id = `custom-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`): DatasetCase {
+  writeSaved(dir, [...readSaved(dir), { id, createdAt: new Date().toISOString(), draft }]);
   return draftToCase(id, draft);
+}
+
+/** Replaces a saved case's draft, keeping its ID and place in the list. */
+export function updateCustomCase(dir: string, id: string, draft: CaseDraft): DatasetCase {
+  const saved = readSaved(dir);
+  const index = saved.findIndex(item => item.id === id);
+  if (index < 0) throw notFound();
+  saved[index] = { ...saved[index], draft };
+  writeSaved(dir, saved);
+  return draftToCase(id, draft);
+}
+
+/** Removes a saved case from custom-cases.json. */
+export function deleteCustomCase(dir: string, id: string): void {
+  const saved = readSaved(dir);
+  if (!saved.some(item => item.id === id)) throw notFound();
+  writeSaved(dir, saved.filter(item => item.id !== id));
 }

@@ -3,7 +3,7 @@
 // (profile, diagnosis, complaint, facts by topic, test results). Saved cases join the patient pool.
 
 import { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Plus, Trash2 } from 'lucide-react';
+import { CheckCircle2, Pencil, Plus, Trash2 } from 'lucide-react';
 import { ApiError, caseApi, caseLimits, caseTests, factCategories, type CaseDraft, type CaseSummary } from '../lib/api';
 
 const emptyDraft = (): CaseDraft => ({
@@ -17,10 +17,13 @@ const describe = (item: CaseSummary) => `${item.displayName}, ${item.age} · ${i
 
 export function CaseCreator({onPractice}: {onPractice: (item: CaseSummary) => void}) {
   const heading = useRef<HTMLHeadingElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [draft, setDraft] = useState<CaseDraft>(emptyDraft);
   const [template, setTemplate] = useState('');
   const [saved, setSaved] = useState<CaseSummary | null>(null);
+  // The teacher case being edited, or null when the form makes a new case.
+  const [editing, setEditing] = useState<CaseSummary | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -38,7 +41,7 @@ export function CaseCreator({onPractice}: {onPractice: (item: CaseSummary) => vo
     update({tests: {...draft.tests, [key]: {...(draft.tests[key] ?? {text: '', abnormal: false}), ...change}}});
 
   async function startFrom(caseId: string) {
-    setTemplate(caseId); setError(null); setSaved(null);
+    setTemplate(caseId); setError(null); setSaved(null); setEditing(null);
     if (!caseId) { setDraft(emptyDraft()); return; }
     try { setDraft(await caseApi.getCase(caseId)); } catch (e) { setError(errorText(e)); }
   }
@@ -48,10 +51,40 @@ export function CaseCreator({onPractice}: {onPractice: (item: CaseSummary) => vo
     if (busy) return;
     setBusy(true); setError(null);
     try {
-      const created = await caseApi.createCase(draft);
-      setSaved(created);
-      setCases(list => [created, ...list]);
+      if (editing) {
+        const updated = await caseApi.updateCase(editing.caseId, draft);
+        setSaved(updated);
+        setEditing(null);
+        setCases(list => list.map(item => item.caseId === updated.caseId ? updated : item));
+      } else {
+        const created = await caseApi.createCase(draft);
+        setSaved(created);
+        setCases(list => [created, ...list]);
+      }
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+
+  async function edit(item: CaseSummary) {
+    setError(null); setSaved(null); setTemplate('');
+    try {
+      setDraft(await caseApi.getCase(item.caseId));
+      setEditing(item);
+      form.current?.scrollIntoView({behavior: 'smooth', block: 'start'});
+    } catch (e) { setError(errorText(e)); }
+  }
+
+  function cancelEdit() { setEditing(null); setSaved(null); setDraft(emptyDraft()); }
+
+  async function remove(item: CaseSummary) {
+    if (!window.confirm(`Delete ${item.displayName}'s case? Students can no longer practise it, and this can't be undone.`)) return;
+    setError(null);
+    try {
+      await caseApi.deleteCase(item.caseId);
+      setCases(list => list.filter(other => other.caseId !== item.caseId));
+      if (editing?.caseId === item.caseId) cancelEdit();
+      if (saved?.caseId === item.caseId) setSaved(null);
+      if (template === item.caseId) setTemplate('');
+    } catch (e) { setError(errorText(e)); }
   }
 
   const complete = draft.displayName.trim() && draft.diagnosis.trim() && draft.complaint.easy.trim();
@@ -63,18 +96,22 @@ export function CaseCreator({onPractice}: {onPractice: (item: CaseSummary) => vo
     <div className="info-card">
       <h3>Your cases</h3>
       {own.length === 0 ? <p className="muted small">No cases yet. The ones you save appear here.</p>
-        : <ul className="creator-list">{own.map(item => <li key={item.caseId}><span>{describe(item)}</span><button type="button" className="secondary" onClick={() => onPractice(item)}>Practice</button></li>)}</ul>}
+        : <ul className="creator-list">{own.map(item => <li key={item.caseId} className={editing?.caseId === item.caseId ? 'editing' : undefined}><span>{describe(item)}</span><div className="creator-actions"><button type="button" className="secondary" onClick={() => onPractice(item)}>Practice</button><button type="button" className="secondary" onClick={() => edit(item)} aria-label={`Edit ${item.displayName}'s case`}><Pencil size={16}/> Edit</button><button type="button" className="secondary danger" onClick={() => remove(item)} aria-label={`Delete ${item.displayName}'s case`}><Trash2 size={16}/> Delete</button></div></li>)}</ul>}
     </div>
 
-    <form onSubmit={save}>
-      <div className="info-card">
+    <form onSubmit={save} ref={form}>
+      {editing ? <div className="info-card creator-editing" role="status">
+        <h3>Editing {describe(editing)}</h3>
+        <p className="muted small">Saving replaces this case. Interviews already running keep the old version.</p>
+        <button type="button" className="secondary" onClick={cancelEdit}>Cancel editing</button>
+      </div> : <div className="info-card">
         <h3>Start from</h3>
         <label className="input-label" htmlFor="template">Copy an existing patient, then change what you need</label>
         <select id="template" value={template} onChange={e => startFrom(e.target.value)}>
           <option value="">Empty case</option>
           {cases.map(item => <option key={item.caseId} value={item.caseId}>{describe(item)}{item.custom ? ' (yours)' : ''}</option>)}
         </select>
-      </div>
+      </div>}
 
       <div className="info-card">
         <h3>Patient</h3>
@@ -122,8 +159,8 @@ export function CaseCreator({onPractice}: {onPractice: (item: CaseSummary) => vo
         </div>)}
       </div>
 
-      {saved ? <div className="summary feedback-summary correct" role="status"><CheckCircle2 size={32}/><div><h2>Case saved</h2><p>{describe(saved)} is now in the patient pool.</p><button type="button" className="primary" onClick={() => onPractice(saved)}>Practice this case</button></div></div>
-        : <button className="primary full" disabled={!complete || busy}>{busy ? 'Saving…' : 'Save case'}</button>}
+      {saved ? <div className="summary feedback-summary correct" role="status"><CheckCircle2 size={32}/><div><h2>Case saved</h2><p>{describe(saved)} is in the patient pool.</p><button type="button" className="primary" onClick={() => onPractice(saved)}>Practice this case</button></div></div>
+        : <button className="primary full" disabled={!complete || busy}>{busy ? 'Saving…' : editing ? 'Save changes' : 'Save case'}</button>}
       {!complete && !saved && <p className="hint">Add a name, a diagnosis and the main complaint to save</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
     </form>

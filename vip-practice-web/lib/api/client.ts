@@ -31,6 +31,8 @@ export type CaseApi = {
   listCases(): Promise<CaseListResponse>;
   getCase(caseId: string): Promise<CaseDraft>;
   createCase(draft: CaseDraft): Promise<CaseSummary>;
+  updateCase(caseId: string, draft: CaseDraft): Promise<CaseSummary>;
+  deleteCase(caseId: string): Promise<{ deleted: true }>;
 };
 
 /** Every failed call rejects with this error, whether it came from the backend or the connection. */
@@ -54,13 +56,13 @@ function isApiErrorBody(value: unknown): value is ApiErrorBody {
   return typeof error?.code === 'string' && typeof error.message === 'string' && typeof error.retryable === 'boolean';
 }
 
-type Send = <T>(path: string, body?: unknown, method?: 'GET' | 'POST') => Promise<T>;
+type Send = <T>(path: string, body?: unknown, method?: 'GET' | 'POST' | 'PUT' | 'DELETE') => Promise<T>;
 const defaultFetch: typeof fetch = (input, init) => fetch(input, init);
 
 function createSender(baseUrl: string, fetchImpl: typeof fetch): Send {
   const root = baseUrl.replace(/\/+$/, '');
 
-  return async function send<T>(path: string, body?: unknown, method: 'GET' | 'POST' = 'POST'): Promise<T> {
+  return async function send<T>(path: string, body?: unknown, method: 'GET' | 'POST' | 'PUT' | 'DELETE' = 'POST'): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), limits.requestTimeoutMs);
     let response: Response;
@@ -109,5 +111,7 @@ export function createHttpCaseApi(baseUrl: string, fetchImpl: typeof fetch = def
     listCases: () => send('/cases', undefined, 'GET'),
     getCase: caseId => send(`/cases/${encodeURIComponent(caseId)}`, undefined, 'GET'),
     createCase: draft => send('/cases', draft),
+    updateCase: (caseId, draft) => send(`/cases/${encodeURIComponent(caseId)}`, draft, 'PUT'),
+    deleteCase: caseId => send(`/cases/${encodeURIComponent(caseId)}`, undefined, 'DELETE'),
   };
 }

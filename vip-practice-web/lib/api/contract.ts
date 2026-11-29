@@ -112,6 +112,7 @@ export type CaseDraft = {
 export type CaseSummary = { caseId: string; displayName: string; age: number; sex: 'female' | 'male'; diagnosis: string; custom: boolean };
 export type CaseListResponse = { cases: CaseSummary[] };
 // GET /cases/{caseId} returns a CaseDraft. POST /cases takes a CaseDraft and returns the new CaseSummary.
+// PUT /cases/{caseId} takes a CaseDraft and returns the updated CaseSummary; DELETE /cases/{caseId} returns { deleted: true }.
 
 /** The examinations a case can have, in the order the case creator shows them. */
 export const caseTests = [

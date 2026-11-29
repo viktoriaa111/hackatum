@@ -5,7 +5,7 @@ import path from 'node:path';
 import { ApiError, type InterviewApi } from '../api/client.ts';
 import { createLocalApi } from '../api/local-backend.ts';
 import type { CaseDraft, CaseSummary } from '../api/contract.ts';
-import { caseToDraft, loadCustomCases, saveCustomCase, summarize, validateDraft } from './custom-cases.ts';
+import { caseToDraft, deleteCustomCase, loadCustomCases, saveCustomCase, summarize, updateCustomCase, validateDraft } from './custom-cases.ts';
 import { hasDataset, loadDatasetCases, type DatasetCase } from './dataset.ts';
 import { createLlmResponder } from './llm-patient.ts';
 import { createOpenAiChat } from './openai.ts';
@@ -86,6 +86,33 @@ export function createCase(body: unknown): CaseSummary {
   backend.cases.push(created);
   backend.customIds.add(created.caseId);
   return summarize(created, true);
+}
+
+function teacherCase(backend: Backend, caseId: string): number {
+  const index = backend.cases.findIndex(item => item.caseId === caseId);
+  if (index < 0 || !backend.customIds.has(caseId)) {
+    throw new ApiError('invalid_request', 'Only cases made in the case creator can be changed.', false, 404);
+  }
+  return index;
+}
+
+/** Saves changes to a teacher's case. Interviews already running keep the old version. */
+export function updateCase(caseId: string, body: unknown): CaseSummary {
+  const backend = getBackend();
+  const index = teacherCase(backend, caseId);
+  const updated = updateCustomCase(backend.dir, caseId, validateDraft(body));
+  backend.cases[index] = updated;
+  return summarize(updated, true);
+}
+
+/** Removes a teacher's case from the pool and from custom-cases.json. */
+export function deleteCase(caseId: string): { deleted: true } {
+  const backend = getBackend();
+  const index = teacherCase(backend, caseId);
+  deleteCustomCase(backend.dir, caseId);
+  backend.cases.splice(index, 1);
+  backend.customIds.delete(caseId);
+  return { deleted: true };
 }
 
 /** Runs one API call and turns the result or error into a contract response. */

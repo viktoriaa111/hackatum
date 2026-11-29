@@ -176,7 +176,16 @@ export function createLocalApi<C extends LocalCase>(
   { delayMs = 500, random = Math.random, responder = randomResponder(random), replySource = 'random' }: Options<C> = {},
 ): InterviewApi {
   if (cases.length === 0) throw new Error('createLocalApi needs at least one case');
-  const nextCase = shuffleBag(cases, random);
+  const draw = shuffleBag(cases, random);
+  // The list can shrink (a teacher deletes a case): skip anything no longer in it, and use the latest version of an edited case.
+  const nextCase = () => {
+    for (let tries = 0; cases.length > 0 && tries <= cases.length * 2; tries++) {
+      const picked = draw();
+      const current = picked && cases.find(item => item.caseId === picked.caseId);
+      if (current) return current;
+    }
+    return cases[0] as C | undefined;
+  };
   const sessions = new Map<string, LocalSession>();
   let nextId = 1;
   const newId = (prefix: string) => `demo_${prefix}_${nextId++}`;

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { ApiError } from '../api/client.ts';
 import type { CaseDraft } from '../api/contract.ts';
 import { createLocalApi } from '../api/local-backend.ts';
-import { CUSTOM_CASES_FILE, caseToDraft, draftToCase, loadCustomCases, saveCustomCase, validateDraft } from './custom-cases.ts';
+import { CUSTOM_CASES_FILE, caseToDraft, deleteCustomCase, draftToCase, loadCustomCases, saveCustomCase, updateCustomCase, validateDraft } from './custom-cases.ts';
 import { createLlmResponder } from './llm-patient.ts';
 import type { ChatClient } from './openai.ts';
 
@@ -75,6 +75,22 @@ test('saved cases survive a reload and are added, never overwritten', () => {
     writeFileSync(path.join(dir, CUSTOM_CASES_FILE), '{broken');
     assert.throws(() => saveCustomCase(dir, validateDraft(draft)));
     assert.equal(readFileSync(path.join(dir, CUSTOM_CASES_FILE), 'utf8'), '{broken');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a saved case can be edited in place and deleted', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'vip-cases-'));
+  try {
+    saveCustomCase(dir, validateDraft(draft), 'custom-a');
+    saveCustomCase(dir, validateDraft({ ...draft, displayName: 'Otto', sex: 'male' }), 'custom-b');
+    updateCustomCase(dir, 'custom-a', validateDraft({ ...draft, displayName: 'Greta B.' }));
+    assert.deepEqual(loadCustomCases(dir).map(item => [item.caseId, item.patient.displayName]), [['custom-a', 'Greta B.'], ['custom-b', 'Otto']]);
+    deleteCustomCase(dir, 'custom-a');
+    assert.deepEqual(loadCustomCases(dir).map(item => item.caseId), ['custom-b']);
+    assert.throws(() => deleteCustomCase(dir, 'custom-a'), (error: unknown) => error instanceof ApiError && error.status === 404);
+    assert.throws(() => updateCustomCase(dir, 'nope', validateDraft(draft)), (error: unknown) => error instanceof ApiError && error.status === 404);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -17,3 +17,8 @@ export function collectedResults(messages: readonly NoteMessage[]): NoteResult[]
 export function collectedVitals(messages: readonly NoteMessage[]) {
  return collectedResults(messages).filter(result => vitalTests.has(result.test));
 }
+
+/** Every other requested result (spirometry, sweat chloride, chest CT, …), latest value per test. */
+export function collectedTestResults(messages: readonly NoteMessage[]) {
+ return collectedResults(messages).filter(result => !vitalTests.has(result.test));
+}
