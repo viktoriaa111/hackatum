@@ -25,7 +25,10 @@ export type TestResult = { test: string; label: string; text: string };
 /** An orderable clinical test, without its result. */
 export type TestOption = Pick<TestResult, 'test' | 'label'>;
 
-// POST /sessions — the backend picks a random case, or the case with caseId (from the case creator).
+/** Reserved case selector for the bundled patient on the same-origin interview API. */
+export const fixedDemoCaseId = 'vip-demo';
+
+// POST /sessions — a random case, a selected/replayed case, or the bundled Demo patient.
 export type CreateSessionRequest = { difficulty: Difficulty; caseId?: string };
 export type CreateSessionResponse = {
   sessionId: string;

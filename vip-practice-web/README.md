@@ -4,7 +4,7 @@ Practice interviewing synthetic pulmonology patients, requesting tests, and writ
 
 ## Run locally
 
-Use Node.js 22 or later. Generate a Synthea cohort from the repository root, then open `vip-practice-web`. Copy `.env.example` to `.env.local` and set `OPENAI_API_KEY` for the built-in interview backend. Keep the key in that server-side file, which Git ignores. [Repository setup and cohort generation](../README.md)
+Use Node.js 22 or later. In `vip-practice-web`, copy `.env.example` to `.env.local` and set `OPENAI_API_KEY` for the built-in interview backend. Keep the key in that server-side file, which Git ignores. Generate a Synthea cohort from the repository root for **Practice** and **Case creator**. [Repository setup and cohort generation](../README.md)
 
 ```sh
 npm ci
@@ -12,6 +12,10 @@ npm run dev
 ```
 
 Open [the local app](http://127.0.0.1:3000). The backend reads the cohort from `data/` in the repository root. Set `VIP_DATA_DIR` to use another cohort or `NEXT_PUBLIC_API_BASE_URL` to use a separate interview API. [Interview API contract](../docs/api-contract.md)
+
+## Demo
+
+Select **Demo** below **Profile** to interview Anna, the bundled hand-written synthetic patient. The demo works without a generated cohort and uses the app server’s OpenAI key for replies and feedback. Easy is preselected, and you can switch to Hard before starting. [Presenter script and answer key](../docs/demo-script.md)
 
 ## Interview and feedback
 

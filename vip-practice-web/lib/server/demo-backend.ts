@@ -3,8 +3,9 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { ApiError, type InterviewApi } from '../api/client.ts';
-import { createLocalApi } from '../api/local-backend.ts';
-import type { CaseDraft, CaseSummary } from '../api/contract.ts';
+import { fixedDemoCaseId, type CaseDraft, type CaseSummary, type CreateSessionRequest } from '../api/contract.ts';
+import { sampleCase } from '../api/fixtures.ts';
+import { createLocalApi, replayId } from '../api/local-backend.ts';
 import { caseToDraft, deleteCustomCase, loadCustomCases, saveCustomCase, summarize, updateCustomCase, validateDraft } from './custom-cases.ts';
 import { hasDataset, loadDatasetCases, type DatasetCase } from './dataset.ts';
 import { createLlmResponder } from './llm-patient.ts';
@@ -15,10 +16,14 @@ export const DEFAULT_MODEL = 'gpt-4.1-mini';
 
 // Bump when the Backend shape changes, so a running dev server rebuilds instead of reusing an old object.
 const BACKEND_VERSION = 2;
+const FIXED_DEMO_ID_PREFIX = 'fixed-demo-';
 type Backend = { api: InterviewApi; settings: string; dir: string; cases: DatasetCase[]; customIds: Set<string> };
 
 // Kept on globalThis so every route file shares one set of sessions, even in development.
-const store = globalThis as typeof globalThis & { __vipDemoBackend?: Backend };
+const store = globalThis as typeof globalThis & {
+  __vipDemoBackend?: Backend;
+  __vipFixedDemo?: Pick<Backend, 'api' | 'settings'>;
+};
 
 function dataRoot() {
   return process.env.VIP_DATA_DIR ?? path.resolve(process.cwd(), '..', 'data');
@@ -27,6 +32,36 @@ function dataRoot() {
 /** Usage log for every OpenAI call (ignored by Git). Summarise it with `npm run usage`. */
 export function usageLogFile() {
   return process.env.VIP_OPENAI_LOG ?? path.resolve(process.cwd(), 'logs', 'openai-usage.log');
+}
+
+function getAiSettings() {
+  const apiKey = process.env.OPENAI_API_KEY?.trim();
+  if (!apiKey) {
+    throw new ApiError(
+      'service_unavailable', 'The AI patient needs a server API key before you can start an interview.', true, 503,
+    );
+  }
+  return { apiKey, model: process.env.OPENAI_MODEL?.trim() || DEFAULT_MODEL };
+}
+
+function createInterviewApi(cases: DatasetCase[], { apiKey, model }: ReturnType<typeof getAiSettings>, idPrefix?: string) {
+  return createLocalApi(cases, {
+    delayMs: 0,
+    replySource: 'llm',
+    responder: createLlmResponder(createOpenAiChat({ apiKey, model, logFile: usageLogFile() })),
+    idPrefix,
+  });
+}
+
+function getFixedDemoApi() {
+  const ai = getAiSettings();
+  const settings = [BACKEND_VERSION, ai.model, ai.apiKey.slice(-6)].join('|');
+  if (store.__vipFixedDemo?.settings === settings) return store.__vipFixedDemo.api;
+
+  const idPrefix = FIXED_DEMO_ID_PREFIX + crypto.randomUUID();
+  const api = createInterviewApi([{ ...sampleCase, caseId: fixedDemoCaseId }], ai, idPrefix);
+  store.__vipFixedDemo = { api, settings };
+  return api;
 }
 
 function getBackend(): Backend {
@@ -39,28 +74,18 @@ function getBackend(): Backend {
       503,
     );
   }
-  const apiKey = process.env.OPENAI_API_KEY?.trim();
-  if (!apiKey) {
-    throw new ApiError(
-      'service_unavailable', 'The AI patient needs a server API key before you can start an interview.', true, 503,
-    );
-  }
-  const model = process.env.OPENAI_MODEL?.trim() || DEFAULT_MODEL;
+  const ai = getAiSettings();
   // Rebuild when the dataset is regenerated or the key or model changes (sessions in progress are dropped).
   const settings = [BACKEND_VERSION, dir, statSync(path.join(dir, 'patients.json')).mtimeMs,
-    statSync(path.join(dir, 'assessment.json')).mtimeMs, model, apiKey.slice(-6)].join('|');
+    statSync(path.join(dir, 'assessment.json')).mtimeMs, ai.model, ai.apiKey.slice(-6)].join('|');
   if (store.__vipDemoBackend?.settings === settings) return store.__vipDemoBackend;
 
   const generated = loadDatasetCases(dir);
   const custom = loadCustomCases(dir);
   // One shared list: cases saved later are pushed here and join the random choice.
   const cases = [...generated, ...custom];
-  const api = createLocalApi(cases, {
-    delayMs: 0,
-    replySource: 'llm',
-    responder: createLlmResponder(createOpenAiChat({ apiKey, model, logFile: usageLogFile() })),
-  });
-  console.log(`Demo backend: ${generated.length} Synthea patients and ${custom.length} teacher cases from ${dir}; replies: AI (${model})`);
+  const api = createInterviewApi(cases, ai);
+  console.log(`Demo backend: ${generated.length} Synthea patients and ${custom.length} teacher cases from ${dir}; replies: AI (${ai.model})`);
   store.__vipDemoBackend = { api, settings, dir, cases, customIds: new Set(custom.map(item => item.caseId)) };
   return store.__vipDemoBackend;
 }
@@ -115,12 +140,19 @@ export function deleteCase(caseId: string): { deleted: true } {
   return { deleted: true };
 }
 
-/** Runs one API call and turns the result or error into a contract response. */
-export async function respond(call: (api: InterviewApi) => Promise<unknown>, successStatus = 200): Promise<Response> {
-  return respondWith(() => call(getBackend().api), successStatus);
+/** The bundled patient has its own pool, so it can start without a generated dataset. */
+export function createInterview(request: CreateSessionRequest) {
+  const caseId = request?.caseId;
+  const fixedDemo = caseId === fixedDemoCaseId || caseId === replayId(fixedDemoCaseId);
+  return (fixedDemo ? getFixedDemoApi() : getBackend().api).createSession(request);
 }
 
-/** Like respond, for calls that don't go through the interview API. */
+/** Routes a turn, end, or assessment to the engine that created the session. */
+export function respondToSession(sessionId: string, call: (api: InterviewApi) => Promise<unknown>, successStatus = 200) {
+  return respondWith(() => call(sessionId.startsWith(FIXED_DEMO_ID_PREFIX) ? getFixedDemoApi() : getBackend().api), successStatus);
+}
+
+/** Runs one API call and turns the result or error into a contract response. */
 export async function respondWith(call: () => unknown, successStatus = 200): Promise<Response> {
   try {
     return Response.json(await call(), { status: successStatus });

@@ -12,6 +12,7 @@ const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
 export const usingDemoBackend = !baseUrl;
 
 export const api: InterviewApi = createHttpApi(baseUrl || '/api');
+export const fixedDemoApi: InterviewApi = usingDemoBackend ? api : createHttpApi('/api');
 
 /** The case creator's calls. Only the demo backend serves them, so the creator is hidden otherwise. */
 export const caseApi: CaseApi = createHttpCaseApi(baseUrl || '/api');

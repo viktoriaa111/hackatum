@@ -92,7 +92,7 @@ Request:
 { "difficulty": "hard" }
 ```
 
-Optional `caseId` starts the interview with that case instead of a random one (used by **Practice this case** in the case creator). An unknown ID returns `400 invalid_request`.
+Optional `caseId` selects a specific patient. Use a case ID from **Case creator**, a `replayId` from an earlier session, or `vip-demo` on the built-in API for the bundled Demo patient. The bundled patient works without a generated cohort. An unknown ID returns `400 invalid_request` when the selected pool is available.
 
 Response `201`. `patient` holds only the information shown in the interview header. `opening` is the patient's first line, which the browser plays before the student asks anything.
 
@@ -110,6 +110,8 @@ Response `201`. `patient` holds only the information shown in the interview head
 ```
 
 `availableTests` is optional for older backends. An empty list means the session offers no tests through the picker.
+
+`replayId` is an optional opaque case selector for starting a new session with the same patient.
 
 `replySource` is optional and only sent by the demo backend: `"llm"` when an AI model writes the replies, `"random"` when they are mock random answers. The screens use it to label the demo.
 

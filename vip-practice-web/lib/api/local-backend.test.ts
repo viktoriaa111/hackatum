@@ -82,8 +82,8 @@ test('a new session hides the diagnosis', async () => {
   const session = await api.createSession({ difficulty: 'easy' });
   assert.equal(session.status, 'active');
   assert.equal(session.opening.audioUrl, null);
-  assert.deepEqual(session.availableTests, []);
-  assert.doesNotMatch(JSON.stringify(session), /asthma/i);
+  assert.deepEqual(session.availableTests, [{ test: 'spirometry', label: 'Spirometry' }]);
+  assert.doesNotMatch(JSON.stringify(session), /asthma|0\.32/i);
 });
 
 test('a repeated clientTurnId returns the original reply and counts once', async () => {

@@ -70,6 +70,8 @@ type Options<C extends LocalCase> = {
   random?: () => number;
   responder?: ResponderFactory<C>;
   replySource?: 'llm' | 'random';
+  /** Keeps IDs from a separate interview pool distinct when both use the same routes and history. */
+  idPrefix?: string;
 };
 
 /** Hands out items in random order, without repeats until every item has been used. */
@@ -186,7 +188,7 @@ type LocalSession = {
 /** `cases` may grow later (the case creator adds to it): new cases join the random choice on the next round. */
 export function createLocalApi<C extends LocalCase>(
   cases: readonly C[],
-  { delayMs = 500, random = Math.random, responder = randomResponder(random), replySource = 'random' }: Options<C> = {},
+  { delayMs = 500, random = Math.random, responder = randomResponder(random), replySource = 'random', idPrefix = 'demo' }: Options<C> = {},
 ): InterviewApi {
   if (cases.length === 0) throw new Error('createLocalApi needs at least one case');
   const draw = shuffleBag(cases, random);
@@ -201,7 +203,7 @@ export function createLocalApi<C extends LocalCase>(
   };
   const sessions = new Map<string, LocalSession>();
   let nextId = 1;
-  const newId = (prefix: string) => `demo_${prefix}_${nextId++}`;
+  const newId = (kind: string) => `${idPrefix}_${kind}_${nextId++}`;
   const wait = () => new Promise(resolve => setTimeout(resolve, delayMs));
 
   return {
