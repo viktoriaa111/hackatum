@@ -1,97 +1,50 @@
-# VIP Practice web
+# VIP Practice web app
 
-A separate Next.js App Router, React, and TypeScript version of the VIP Practice SwiftUI demo. The iPhone project is unchanged.
+Practice interviewing synthetic pulmonology patients, requesting tests, and writing a visit note. The Next.js app uses Synthea cases and teacher-created cases.
 
 ## Run locally
 
-Use Node.js 22 or newer and run these commands from the repository root.
+Use Node.js 22 or later. Generate a Synthea cohort from the repository root, then open `vip-practice-web`. Copy `.env.example` to `.env.local` and set `OPENAI_API_KEY` for the built-in interview backend. Keep the key in that server-side file, which Git ignores. [Repository setup and cohort generation](../README.md)
 
 ```sh
-cd vip-practice-web
-npm install
+npm ci
 npm run dev
 ```
 
-Open http://localhost:3000 in your browser. Stop with Control-C.
+Open [the local app](http://127.0.0.1:3000). The backend reads the cohort from `data/` in the repository root. Set `VIP_DATA_DIR` to use another cohort or `NEXT_PUBLIC_API_BASE_URL` to use a separate interview API. [Interview API contract](../docs/api-contract.md)
 
-## Checks and production
+## Interview and feedback
+
+1. Open **Practice**, select **Pulmonology**, choose **Easy** or **Hard**, and click **Start examination**. The app selects a patient from the available cases.
+2. Type your questions in **Patient interview**. Easy answers are more direct. In Hard mode, patients may downplay or emphasize symptoms, and precise follow-up questions can uncover details they left out. Missing facts are treated as unknown.
+3. Click **Request medical test**, pick an available test, and click **Request selected test**. Recorded results appear in the conversation. Ask for a named earlier examination to see its dated result when the case contains one. **Clinical notes** collects vitals and test results seen in the interview. **My notes** stays in the browser and is excluded from grading.
+4. Click **Assess patient** to open the visit note. Fill in **History**, **Diagnosis**, **Assessment**, and **Plan**. Choose a certainty level for your working diagnosis. Requested results fill **Findings**, and differential diagnoses are optional. You can use **Back to interview** to ask more questions before you **Submit visit note**.
+5. Review the expected diagnosis, key findings, tests reviewed, and feedback on what went well and what to work on.
+
+## Past cases
+
+A successful visit-note submission saves the transcript, tests, visit note, personal notes, and feedback in **Past cases**. The app keeps up to 50 cases in this browser’s local storage, newest first. Open a case to see which key findings you found or missed. **Practice this patient again** appears when a replay ID is available. Use **Delete from history** for one case or **Clear history** for all saved cases in this browser.
+
+## Case creator
+
+The built-in backend shows **Case creator** in the sidebar for teacher use. Start with an empty case or copy an existing patient. Fill in the patient details, diagnosis, main complaint, facts, and available test results. You can add optional Hard wording for the complaint and facts. Your saved cases join the practice pool and can be opened directly with **Practice this case**. You can edit or delete them from **Your cases**. The server stores them in `custom-cases.json` in the selected data directory.
+
+For case writing, download the two English DDXPlus JSON files and run `python -m pulmonology_ds_creation.ddxplus_reference PATH_TO_RELEASE` from the repository root. This builds a reference list of symptom and history questions. Review the suggestions before adding them to a case. [DDXPlus release](https://doi.org/10.6084/m9.figshare.22687585)
+
+## Voice and API usage
+
+The app streams the patient’s reply aloud using `gpt-4o-mini-tts` by default. The voice stays fixed for the interview. The patient header has controls for mute and for switching between synchronized captions and instant text. **Play reply** is available when autoplay is blocked. Test results appear as separate text messages.
+
+Set `VIP_VOICE=off` for an AI interview with text only. `OPENAI_MODEL` changes the interview and feedback model, which defaults to `gpt-4.1-mini`. `OPENAI_TTS_MODEL` changes the speech model, and `OPENAI_BASE_URL` sets the speech API endpoint.
+
+An interview supports up to 40 turns, including test orders. A spoken reply can use a text call and a speech call. The test picker returns recorded results directly, and replay reuses cached audio. Run `npm run usage` to estimate the cost of text calls recorded in `logs/openai-usage.log`. Speech diagnostics are recorded separately in `logs/voice.log`.
+
+## Local checks
 
 ```sh
 npm test
 npm run typecheck
-npm run build
-npm start
+npm run try:api
 ```
 
-## Included
-
-Responsive pastel specialty grid, Pulmonology preparation and Easy/Hard selection, patient chat, a visit note laid out like a pulmonology outpatient note (history, findings from requested tests, working diagnosis with certainty and differentials, assessment, plan), feedback, demo profile, keyboard focus styles, reduced-motion support, and a leave-examination confirmation. Only Pulmonology is clickable.
-
-## Demo backend
-
-The screens call the interview API described in [`docs/api-contract.md`](../docs/api-contract.md). Until the real backend exists, the app answers those routes itself. Each new examination gets a random patient from the generated dataset in `data/`; generate it first with `python -m pulmonology_ds_creation generate 1` from the repository root. A newly generated dataset is picked up at the next examination.
-
-### AI patient (with an OpenAI key)
-
-Copy `.env.example` to `.env.local` and set `OPENAI_API_KEY`. `.env.local` is ignored by Git, and the key is only used on the server. Optionally set `OPENAI_MODEL` (default `gpt-4.1-mini`).
-
-- The patient generates a reply from case facts, the latest three exchanges, and the facts already disclosed. Easy gives fuller answers.
-- Each Hard patient uses everyday language and has a consistent style of downplaying or emphasizing how much symptoms bother them. A broad question about an established symptom may draw a brief impression. The underlying case detail stays undisclosed and earns no credit for that turn. A focused follow-up can recover the detail, even if the question is short and relies on the conversation for context. Feedback can suggest a more precise question.
-- Unrelated questions get “This is not on topic.” Gaps in the case are treated as unknown; a yes/no question about a gap gets “I don’t want to disclose this information.” A deliberately repeated question is answered in context. Retries with the same turn ID reuse the original request.
-- In the chat, use **Order test** to choose an available current test for the patient. Its recorded result appears directly in the chat without a model call. Final feedback lists the results shown during the interview and uses them to evaluate the assessment.
-- Prior examinations are dated and separate from tests ordered in the interview. Ask for an earlier result by naming the examination, or compare the same test across visits when both dates are recorded. Results are shown only for examinations the student names explicitly; a general request such as “run some tests” gets “Which examination would you like to do?”. Each question selects a bounded set of historical facts locally before the existing model call. Results come directly from the dataset. The patient model receives test names and can request them by key. The grading answer and test values stay out of its prompt.
-- The generation command keeps earlier Synthea conditions, medication and allergy records, procedures, and selected results when available. New cohorts can also include symptoms from the separate Synthea export where an earlier age is documented. Missing history stays unknown. Older cohorts still work with their existing symptom facts. To add chart history, generate a fresh cohort or point `VIP_DATA_DIR` at a separate generated one.
-- **Case creator** (sidebar, for teachers): build a patient from a name, age, sex, diagnosis, main complaint (Easy and optional Hard wording), facts by topic and the nine test results, or copy an existing patient and edit it. Saved cases go to `custom-cases.json` in the data directory (ignored by Git), join the random patient pool, and can be started directly with **Practice this case**. The AI patient answers only from these facts, so the existing interview, test and feedback rules apply unchanged. Shown only with the demo backend.
-- The default model is `gpt-4.1-mini` unless you set `OPENAI_MODEL`. Allow at most one model call per question and one for completed-interview feedback, 300 output tokens for a patient turn, and no automatic retries. The interview limit is 40 questions.
-
-Calls are logged locally in `logs/openai-usage.log` with model, status, usage, and timing. Use `npm run usage` to estimate logged spend. `npm run try:live` makes up to 11 paid text calls. Confirm budget and model before running it. Dialogue and teaching cases still need clinical and conversation review.
-
-The browser demo requires a server key. `npm run try:api` remains a separate offline tool with mock replies and spends no API credits. Sessions reset when the server restarts. To use another backend, set `NEXT_PUBLIC_API_BASE_URL` in `.env.local` and restart.
-
-## Patient voice
-
-The student types; the patient's reply is read aloud, and its words appear in the chat as they are spoken (synced subtitles). The text-to-speech only reads the reply text it is given; it never writes its own answer.
-
-### Turn it on
-
-1. Copy `.env.example` to `.env.local` in this folder and add the OpenAI API key. The key stays on the server; `.env.local` is git-ignored.
-2. Restart `npm run dev`. The terminal prints `Patient voice on (gpt-4o-mini-tts).`
-
-The same key runs the AI patient and voice. A spoken model reply can use one chat call and one voice call. Replays reuse the audio. `VIP_VOICE=off` keeps the AI patient and disables voice. `OPENAI_TTS_MODEL` picks another voice model. `OPENAI_BASE_URL` points the voice service at a compatible proxy or local mock.
-
-### How it works
-
-- `POST /turns` returns the text at once with an `audioUrl`. The browser shows the text, then requests `GET /api/sessions/{id}/audio/{replyId}`.
-- The server makes one TTS call per reply and streams the MP3 as it arrives, so playback starts on the first chunk. It keeps a copy, so replays, repeated turns and double requests don't pay again.
-- The voice depends on the patient: marin (woman under 50), shimmer (woman 50+), ash (man under 50) or cedar (man 50+).
-- Limits: 10 s to first audio, 30 s per call, 1,500 characters (longer replies stay text only and are never cut), 60 calls per interview. Nothing is retried automatically.
-
-### What the student sees
-
-- **Synced subtitles:** words appear as the patient says them. TTS gives no word timings, so the timing is estimated from word length and punctuation, starting at 14 characters per second and corrected after each reply that plays to the end. The audio is never delayed for this. The whole reply appears at once when the audio is stopped, blocked, failed, muted, or has not started after 2 seconds, and screen readers always get the full text. The subtitles button next to the mute button switches to showing the text instantly (useful in a loud room).
-- **Test results** that the student requests appear as their own messages and are not read aloud. A reply with only test results and no patient words stays silent.
-- **Speaking… / Stop** while a reply plays, and **Replay** afterwards.
-- A new question stops the current reply at once. Audio from older replies never plays late.
-- **Play reply** if the browser blocks autoplay. **Audio unavailable / Try again** if TTS fails; the text stays and the interview continues.
-- A mute button next to the difficulty badge. Ending or leaving the interview stops the audio and cancels calls still running on the server.
-
-### Logs
-
-`logs/voice.log` (git-ignored) gets one JSON line per TTS call (model, voice, status, characters, bytes, first-byte and total time, request ID, token usage) and per measured reply (question → text shown, text shown → first sound). It never contains text, audio or keys.
-
-Microphone input (asking out loud) is a possible later extension.
-
-## Main files
-
-- `app/page.tsx`: screens and navigation
-- `app/case-creator.tsx`: the case creator screen; `lib/server/custom-cases.ts` checks, saves and converts its cases
-- `app/globals.css`: responsive design and card press feedback
-- `app/layout.tsx`: page metadata and root layout
-- `lib/api/`: API contract types, HTTP client and the session engine with mock replies
-- `lib/server/`: dataset loader, AI patient and feedback (`llm-patient.ts`), OpenAI client and usage log (`openai.ts`), text-to-speech (`speech.ts`), and the demo backend used by `app/api/sessions/` and `app/api/cases/`
-- `lib/voice/`: browser audio player and the latency report
-
-
-## Optional datasets
-
-**DDXPlus for case writing.** Download the two English JSON files from the [DDXPlus release](https://doi.org/10.6084/m9.figshare.22687585). Then run `python3 -m pulmonology_ds_creation.ddxplus_reference /path/to/release` from the repository root. This creates `data/ddxplus-reference.json` with symptom and antecedent questions grouped by reference condition. DDXPlus is CC BY 4.0. Use the report to check what students can reasonably ask about, with clinical review before adding facts to a synthetic case. The app does not import DDXPlus patient rows or send the reference questions to the patient model.
+These commands run offline. `try:api` uses mock replies in the terminal. `npm run try:live` runs a separate paid text diagnostic of up to 11 API calls. Use `npm run build` followed by `npm start` to run a local production build.
